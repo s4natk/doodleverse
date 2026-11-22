@@ -20,7 +20,8 @@ def trained_run(tmp_path):
     model = build_cnn()
     model.compile(optimizer=keras.optimizers.Adam(1e-3), loss="sparse_categorical_crossentropy")
     rng = np.random.default_rng(0)
-    model.fit(rng.random((12, 28, 28, 1), dtype=np.float32), np.tile(np.arange(6), 2), epochs=1, verbose=0)
+    inputs = rng.random((2 * len(LABELS), 28, 28, 1), dtype=np.float32)
+    model.fit(inputs, np.tile(np.arange(len(LABELS)), 2), epochs=1, verbose=0)
     model.save(run / "model.keras")
     report = {
         "variant": "gap",
@@ -29,6 +30,7 @@ def trained_run(tmp_path):
         "val_accuracy": 0.9,
         "val_macro_f1": 0.89,
         "model_bytes": (run / "model.keras").stat().st_size,
+        "labels": list(LABELS),
     }
     (run / "metrics.json").write_text(json.dumps(report), encoding="utf-8")
     gate = {

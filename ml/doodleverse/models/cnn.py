@@ -7,6 +7,8 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 import tensorflow as tf
 from tensorflow import keras
 
+from doodleverse.classes import LABELS
+
 CNN_VARIANTS: dict[str, tuple[int, ...]] = {
     "gap": (32, 64, 128),
     "narrow": (16, 32, 64),
@@ -14,7 +16,7 @@ CNN_VARIANTS: dict[str, tuple[int, ...]] = {
 
 
 def build_cnn(
-    num_classes: int = 6,
+    num_classes: int = len(LABELS),
     dropout: float = 0.3,
     bn_momentum: float = 0.9,
     interpolation: str = "nearest",
