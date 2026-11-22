@@ -36,6 +36,8 @@ def run_cnn(
     tracking_uri: Path | None = None,
     run_name: str | None = None,
     variant: str = "gap",
+    labels: tuple[str, ...] = LABELS,
+    manifest_sha256: str | None = None,
 ) -> dict:
     """Fit one CNN variant. Early stopping restores the best validation-loss weights."""
 
@@ -48,7 +50,7 @@ def run_cnn(
     x_train = _channels(x_train)
     x_val = _channels(x_val)
     model = build_cnn(
-        num_classes=len(LABELS),
+        num_classes=len(labels),
         bn_momentum=bn_momentum,
         interpolation=interpolation,
         filters=filters,
@@ -87,11 +89,11 @@ def run_cnn(
     val_probs = model.predict(x_val, batch_size=256, verbose=0)
     val_pred = val_probs.argmax(axis=1)
     train_pred = model.predict(x_train, batch_size=256, verbose=0).argmax(axis=1)
-    val_scores = classification_scores(y_val, val_pred, LABELS)
-    train_scores = classification_scores(y_train, train_pred, LABELS)
+    val_scores = classification_scores(y_val, val_pred, labels)
+    train_scores = classification_scores(y_train, train_pred, labels)
     save_learning_curves(history_dict, out_dir / "learning_curves.png", "CNN")
-    matrix = confusion_matrix(y_val, val_pred, labels=list(range(len(LABELS))))
-    save_confusion(matrix, list(LABELS), out_dir / "confusion_val.png", "CNN validation")
+    matrix = confusion_matrix(y_val, val_pred, labels=list(range(len(labels))))
+    save_confusion(matrix, list(labels), out_dir / "confusion_val.png", "CNN validation")
     report = {
         "model": "tensorflow_cnn",
         "variant": variant,
@@ -99,6 +101,9 @@ def run_cnn(
         "seed": seed,
         "epochs_ran": len(history_dict["loss"]),
         "best_epoch": best_epoch + 1,
+        "max_epochs": epochs,
+        "patience": patience,
+        "batch_size": batch_size,
         "optimizer": "adam",
         "learning_rate": 1e-3,
         "loss": "sparse_categorical_crossentropy",
@@ -115,7 +120,8 @@ def run_cnn(
         "confusion_matrix": matrix.tolist(),
         "parameter_count": int(model.count_params()),
         "model_bytes": (out_dir / "model.keras").stat().st_size,
-        "labels": list(LABELS),
+        "labels": list(labels),
+        "manifest_sha256": manifest_sha256,
     }
     (out_dir / "history.json").write_text(json.dumps(history_dict), encoding="utf-8")
     (out_dir / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
