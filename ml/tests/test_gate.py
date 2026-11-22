@@ -3,7 +3,7 @@ import pytest
 
 from doodleverse.gate import accept, top_two
 from doodleverse.training.analyze import errors_section, gate_section
-from doodleverse.training.gate import calibration_error, choose_thresholds, gate_stats
+from doodleverse.training.gate import calibration_error, choose_thresholds, gate_stats, temperature_probe
 
 PROBS = np.array(
     [
@@ -51,6 +51,16 @@ def test_calibration_error_is_zero_when_scores_match_accuracy():
     probs = np.array([[0.75, 0.25]] * 4)
     assert calibration_error(probs, np.array([0, 0, 0, 1])) == pytest.approx(0.0)
     assert calibration_error(probs, np.array([1, 1, 1, 1])) == pytest.approx(0.75)
+
+
+def test_temperature_probe_checks_against_separate_validation_rows():
+    probabilities = np.array([[0.99, 0.01]] * 8)
+    targets = np.repeat([0, 0, 0, 1], 2)
+    report = temperature_probe(probabilities, targets)
+    assert report["fit_count"] == report["check_count"] == 4
+    assert report["temperature"] > 1
+    assert report["scaled_ece"] < report["raw_ece"]
+    assert report["scaled_nll"] < report["raw_nll"]
 
 
 def test_sections_are_written_from_the_measured_numbers():

@@ -74,6 +74,36 @@ def calibration_error(probs: np.ndarray, y_true: np.ndarray, bins: int = 10) -> 
     return float(total)
 
 
+def temperature_probe(probs: np.ndarray, y_true: np.ndarray) -> dict:
+    """Fit one temperature on even validation rows and check on the odd rows."""
+    logits = np.log(np.maximum(np.asarray(probs, dtype=np.float64), 1e-12))
+    logits -= logits.max(axis=1, keepdims=True)
+
+    def rescale(rows: np.ndarray, temperature: float) -> np.ndarray:
+        scaled = np.exp(rows / temperature)
+        return scaled / scaled.sum(axis=1, keepdims=True)
+
+    def nll(rows: np.ndarray, target: np.ndarray) -> float:
+        return float(-np.log(np.maximum(rows[np.arange(len(target)), target], 1e-12)).mean())
+
+    fit = logits[::2]
+    fit_targets = y_true[::2]
+    candidates = np.geomspace(0.25, 4.0, 81)
+    temperature = float(min(candidates, key=lambda value: nll(rescale(fit, value), fit_targets)))
+    holdout = probs[1::2]
+    targets = y_true[1::2]
+    calibrated = rescale(logits[1::2], temperature)
+    return {
+        "temperature": temperature,
+        "fit_count": len(fit),
+        "check_count": len(holdout),
+        "raw_nll": nll(holdout, targets),
+        "scaled_nll": nll(calibrated, targets),
+        "raw_ece": calibration_error(holdout, targets),
+        "scaled_ece": calibration_error(calibrated, targets),
+    }
+
+
 def save_coverage_curve(probs: np.ndarray, y_true: np.ndarray, chosen: dict, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     sweep = np.linspace(0.0, 0.999, 400)
