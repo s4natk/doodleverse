@@ -11,6 +11,8 @@ import numpy as np
 
 from doodleverse.data.splits import read_manifest
 from doodleverse.report import upsert_section
+from doodleverse.training import DEFAULT_ARTIFACT_DIR, DEFAULT_MANIFEST, DEFAULT_TRACKING_DIR
+from doodleverse.training.export import sha256
 from doodleverse.training.train_baseline import load_train_and_val, run_baseline
 from doodleverse.training.train_cnn import run_cnn
 
@@ -73,10 +75,12 @@ def _explain(baseline: dict, cnn: dict) -> str:
 def models_section(manifest: dict, baseline: dict, cnn: dict, latency: dict, tf_version: str) -> str:
     base_weak = weakest_class(baseline)
     cnn_weak = weakest_class(cnn)
+    class_count = len(manifest["labels"])
+    val_count = len(manifest["splits"]["val"])
     lines = [
         "## Models",
         "",
-        f"Validation split only (3,600 drawings, 600 per class). The test split was not read. "
+        f"Validation split only ({val_count:,} drawings, {val_count // class_count:,} per class). "
         f"Split seed {manifest['seed']}. Machine: {platform.platform()}, {os.cpu_count()} CPUs, "
         f"Python {platform.python_version()}, TensorFlow {tf_version}.",
         "",
@@ -108,7 +112,7 @@ def models_section(manifest: dict, baseline: dict, cnn: dict, latency: dict, tf_
             "### CNN",
             "",
             "Three 3×3 conv blocks (32, 64, 128 filters), batch norm (momentum 0.9), ReLU, max-pool after the "
-            "first two, global average pooling, dropout 0.3, softmax over six classes. Adam at 1e-3, sparse "
+            f"first two, global average pooling, dropout 0.3, softmax over {class_count} classes. Adam at 1e-3, sparse "
             "categorical cross-entropy, up to 8% whole-pixel shifts during training only, learning rate halved "
             "on a validation-loss plateau, early stopping that restores the best validation-loss epoch.",
             "",
@@ -147,12 +151,24 @@ def run_comparison(
     experiments_path: Path,
     figure_dir: Path,
     tracking_uri: Path,
+    reuse_baseline: bool = False,
 ) -> tuple[dict, dict]:
     import tensorflow as tf
 
     manifest = read_manifest(manifest_path)
+    labels = tuple(manifest["labels"])
+    manifest_digest = sha256(manifest_path)
     (x_train, y_train), (x_val, y_val) = load_train_and_val(manifest, raw_dir)
-    baseline = run_baseline(x_train, y_train, x_val, y_val, artifact_dir / "baseline", tracking_uri=tracking_uri)
+    baseline_dir = artifact_dir / "baseline"
+    if reuse_baseline:
+        baseline = json.loads((baseline_dir / "metrics.json").read_text(encoding="utf-8"))
+        if baseline.get("manifest_sha256") != manifest_digest or baseline.get("labels") != list(labels):
+            raise ValueError("The saved baseline does not match this manifest.")
+    else:
+        baseline = run_baseline(
+            x_train, y_train, x_val, y_val, baseline_dir, tracking_uri=tracking_uri, labels=labels,
+            manifest_sha256=manifest_digest,
+        )
     cnn = run_cnn(
         x_train,
         y_train,
@@ -161,9 +177,12 @@ def run_comparison(
         artifact_dir / "cnn-gap",
         seed=manifest["seed"],
         tracking_uri=tracking_uri,
+        labels=labels,
+        manifest_sha256=manifest_digest,
     )
     model = tf.keras.models.load_model(artifact_dir / "cnn-gap" / "model.keras")
-    latency = warm_latency_ms(model, x_val[:64])
+    with tf.device("/CPU:0"):
+        latency = warm_latency_ms(model, x_val[:64])
     publish_figures(artifact_dir / "baseline", artifact_dir / "cnn-gap", figure_dir)
     upsert_section(experiments_path, "Models", models_section(manifest, baseline, cnn, latency, tf.__version__))
     (artifact_dir / "comparison.json").write_text(
@@ -177,20 +196,22 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Train the baseline and CNN, then compare them on validation.")
-    parser.add_argument("--manifest", type=Path, default=Path("ml/splits/v1.json"))
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
-    parser.add_argument("--artifact-dir", type=Path, default=Path("artifacts"))
-    parser.add_argument("--experiments", type=Path, default=Path("docs/experiments.md"))
-    parser.add_argument("--figure-dir", type=Path, default=Path("docs/figures"))
-    parser.add_argument("--tracking-uri", type=Path, default=Path("mlruns"))
+    parser.add_argument("--artifact-dir", type=Path, default=DEFAULT_ARTIFACT_DIR)
+    parser.add_argument("--experiments", type=Path)
+    parser.add_argument("--figure-dir", type=Path)
+    parser.add_argument("--tracking-uri", type=Path, default=DEFAULT_TRACKING_DIR)
+    parser.add_argument("--reuse-baseline", action="store_true", help="Use train_baseline output for this manifest.")
     args = parser.parse_args()
     baseline, cnn = run_comparison(
         args.manifest,
         args.raw_dir,
         args.artifact_dir,
-        args.experiments,
-        args.figure_dir,
+        args.experiments or args.artifact_dir / "experiments.md",
+        args.figure_dir or args.artifact_dir / "figures",
         args.tracking_uri,
+        args.reuse_baseline,
     )
     for name, report in (("baseline", baseline), ("cnn", cnn)):
         weak = weakest_class(report)
