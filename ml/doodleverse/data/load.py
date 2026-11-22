@@ -4,11 +4,9 @@ from pathlib import Path
 
 import numpy as np
 
-from doodleverse.classes import LABEL_TO_INDEX, LABELS
 from doodleverse.data.download import bitmap_path
+from doodleverse.data.splits import SPLIT_NAMES
 from doodleverse.preprocess.bitmap import INPUT_SIZE, POLARITIES, normalize_quickdraw_batch
-
-SPLIT_NAMES = ("train", "val", "test")
 
 
 def load_split(
@@ -32,8 +30,9 @@ def load_split(
         raise ValueError("polarity must be 'ink_high' or 'ink_low'.")
 
     rows = manifest["splits"][split]
-    grouped: dict[str, list[int]] = {label: [] for label in LABELS}
-    positions: dict[str, list[int]] = {label: [] for label in LABELS}
+    labels = manifest["labels"]
+    grouped: dict[str, list[int]] = {label: [] for label in labels}
+    positions: dict[str, list[int]] = {label: [] for label in labels}
     for position, row in enumerate(rows):
         label = str(row["label"])
         grouped[label].append(int(row["index"]))
@@ -41,7 +40,7 @@ def load_split(
 
     images = np.empty((len(rows), INPUT_SIZE, INPUT_SIZE), dtype=np.float32)
     targets = np.empty((len(rows),), dtype=np.int64)
-    for label in LABELS:
+    for target, label in enumerate(labels):
         indices = grouped[label]
         if not indices:
             continue
@@ -49,5 +48,5 @@ def load_split(
         picked = np.asarray(stored[np.asarray(indices, dtype=np.int64)])
         slots = np.asarray(positions[label], dtype=np.int64)
         images[slots] = normalize_quickdraw_batch(picked, polarity)
-        targets[slots] = LABEL_TO_INDEX[label]
+        targets[slots] = target
     return images, targets
