@@ -8,11 +8,12 @@ from pathlib import Path
 import numpy as np
 from sklearn.metrics import confusion_matrix
 
-from doodleverse.classes import LABELS
+from doodleverse.classes import LEGACY_LABELS
 from doodleverse.data.load import load_split
 from doodleverse.data.splits import read_manifest
 from doodleverse.gate import accept
 from doodleverse.report import upsert_section
+from doodleverse.training import DEFAULT_ARTIFACT_DIR, DEFAULT_MANIFEST
 from doodleverse.training.errors import (
     class_ink,
     confused_pairs,
@@ -23,28 +24,23 @@ from doodleverse.training.errors import (
     save_mistake_gallery,
     score_summary,
 )
+from doodleverse.training.export import sha256
 from doodleverse.training.gate import (
     DEFAULT_TARGET,
     TARGETS,
     calibration_error,
     choose_thresholds,
     save_coverage_curve,
+    temperature_probe,
 )
 
 GALLERY_PAIRS = 4
-
-# Qualitative, checked against docs/figures/cnn_mistakes.png. Recheck when the kept model changes.
-PAIR_NOTES = {
-    ("tree", "flower"): "Nearly all are lollipop trees: one round or scalloped canopy on a bare trunk, which is "
-    "also how a flower head on a stem is drawn. They carry about as much ink as correct trees, so the confusion "
-    "is shape, not clutter.",
-    ("cat", "sun"): "Whiskers drawn as short strokes pointing out from a round head look like rays around a disc. "
-    "These cats carry less ink than correct ones, and the most confident are unfinished: whiskers and two dots "
-    "with no head.",
-    ("flower", "cat"): "Scribbled or spiky petals, and drawings that stop at a ground line with one small bump.",
+LEGACY_PAIR_NOTES = {
+    ("tree", "flower"): "Nearly all are lollipop trees with a round or scalloped canopy on a bare trunk.",
+    ("cat", "sun"): "Whiskers around a round head look like rays around a disc.",
+    ("flower", "cat"): "Scribbled or spiky petals and drawings that stop at a ground line with one small bump.",
     ("car", "cat"): "Side views where the wheels, windows, and body run together at 28×28.",
 }
-
 
 def describe(model_dir: Path) -> str:
     report = json.loads((model_dir / "metrics.json").read_text(encoding="utf-8"))
@@ -52,7 +48,9 @@ def describe(model_dir: Path) -> str:
     return f"The {report['variant']} CNN ({'/'.join(str(width) for width in filters)} filters)"
 
 
-def errors_section(name: str, pairs: list[dict], summary: dict, sink: dict) -> str:
+def errors_section(
+    name: str, pairs: list[dict], summary: dict, sink: dict, labels: tuple[str, ...] = LEGACY_LABELS,
+) -> str:
     lines = [
         "## Errors",
         "",
@@ -82,13 +80,14 @@ def errors_section(name: str, pairs: list[dict], summary: dict, sink: dict) -> s
     )
     if sink["inkiest"] and sink["ink"] > 1.0:
         lines[-1] += (
-            f" Correct {sink['label']} drawings carry the most ink of the six classes, and the drawings pulled "
+            f" Correct {sink['label']} drawings carry the most ink of the classes, and the drawings pulled "
             f"into {sink['label']} carry {sink['ink']:.2f}× the ink of correct drawings of their own class."
         )
-    for pair in pairs[:GALLERY_PAIRS]:
-        note = PAIR_NOTES.get((pair["true"], pair["predicted"]))
-        if note:
-            lines.extend(["", f"{pair['true']} → {pair['predicted']}. {note}"])
+    if labels == LEGACY_LABELS:
+        for pair in pairs[:GALLERY_PAIRS]:
+            note = LEGACY_PAIR_NOTES.get((pair["true"], pair["predicted"]))
+            if note:
+                lines.extend(["", f"{pair['true']} → {pair['predicted']}. {note}"])
     lines.extend(
         [
             "",
@@ -111,6 +110,9 @@ def gate_section(rows: list[dict], chosen: dict, accuracy: float, mean_score: fl
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for row in rows:
+        if "min_score" not in row:
+            lines.append(f"| {row['target']} | — | — | — | — | No grid point reached the target |")
+            continue
         lines.append(
             f"| {row['target']} | {row['min_score']:.2f} | {row['min_margin']:.2f} | {row['coverage']:.1%} | "
             f"{row['accepted_accuracy']:.3f} | {row['errors_accepted']} of {row['errors_total']} |"
@@ -156,22 +158,32 @@ def run_analysis(
     import tensorflow as tf
 
     manifest = read_manifest(manifest_path)
+    labels = manifest["labels"]
     x_val, y_val = load_split(manifest, "val", raw_dir)
-    model = tf.keras.models.load_model(model_dir / "model.keras", compile=False)
+    model_path = model_dir / "model.keras"
+    model = tf.keras.models.load_model(model_path, compile=False)
     probs = model.predict(x_val[..., None], batch_size=256, verbose=0)
+    if probs.shape != (len(y_val), len(labels)):
+        raise ValueError("Model outputs do not match the validation manifest labels.")
     predicted = probs.argmax(axis=1)
 
-    rows = [choose_thresholds(probs, y_val, value) for value in TARGETS]
     chosen = choose_thresholds(probs, y_val, target)
+    rows = []
+    for value in TARGETS:
+        try:
+            rows.append(choose_thresholds(probs, y_val, value))
+        except ValueError:
+            rows.append({"target": value})
     held = ~accept(probs, chosen["min_score"], chosen["min_margin"])
     accuracy = float((predicted == y_val).mean())
     mean_score = float(probs.max(axis=1).mean())
     ece = calibration_error(probs, y_val)
+    calibration = temperature_probe(probs, y_val)
 
-    matrix = confusion_matrix(y_val, predicted, labels=list(range(len(LABELS))))
+    matrix = confusion_matrix(y_val, predicted, labels=list(range(len(labels))))
     ink = mean_ink(x_val)
-    typical = class_ink(ink, y_val, predicted, len(LABELS))
-    pairs = confused_pairs(matrix, LABELS)
+    typical = class_ink(ink, y_val, predicted, len(labels))
+    pairs = confused_pairs(matrix, labels)
     for pair in pairs:
         members = pair_rows(y_val, predicted, pair["true_index"], pair["predicted_index"])
         pair["ink"] = ink_ratio(ink, typical, y_val, members)
@@ -179,7 +191,7 @@ def run_analysis(
     absorbed = false_positives(matrix)
     sink_index = int(np.argmax(absorbed))
     sink = {
-        "label": LABELS[sink_index],
+        "label": labels[sink_index],
         "count": int(absorbed[sink_index]),
         "inkiest": int(np.argmax(typical)) == sink_index,
         "ink": ink_ratio(ink, typical, y_val, np.flatnonzero((predicted == sink_index) & (y_val != sink_index))),
@@ -188,10 +200,12 @@ def run_analysis(
 
     save_mistake_gallery(x_val, y_val, probs, pairs[:GALLERY_PAIRS], figure_dir / "cnn_mistakes.png")
     save_coverage_curve(probs, y_val, chosen, figure_dir / "gate_coverage.png")
-    upsert_section(experiments_path, "Errors", errors_section(describe(model_dir), pairs, summary, sink))
+    upsert_section(experiments_path, "Errors", errors_section(describe(model_dir), pairs, summary, sink, tuple(labels)))
     upsert_section(experiments_path, "Uncertainty gate", gate_section(rows, chosen, accuracy, mean_score, ece))
     gate = {
         "model_dir": model_dir.as_posix(),
+        "training_sha256": sha256(model_path),
+        "manifest_sha256": sha256(manifest_path),
         "min_score": chosen["min_score"],
         "min_margin": chosen["min_margin"],
         "target": chosen["target"],
@@ -199,6 +213,8 @@ def run_analysis(
         "val_accepted_accuracy": chosen["accepted_accuracy"],
         "val_mean_score": mean_score,
         "val_calibration_error": ece,
+        "temperature_probe": calibration,
+        "validation_operating_points": rows,
     }
     artifact_dir.mkdir(parents=True, exist_ok=True)
     (artifact_dir / "gate.json").write_text(json.dumps(gate, indent=2), encoding="utf-8")
@@ -211,12 +227,12 @@ def main() -> None:
     from doodleverse.training.select_cnn import kept_model_dir
 
     parser = argparse.ArgumentParser(description="Write the validation mistakes and the uncertainty gate.")
-    parser.add_argument("--manifest", type=Path, default=Path("ml/splits/v1.json"))
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--model-dir", type=Path, help="Defaults to the run kept by select_cnn.")
-    parser.add_argument("--artifact-dir", type=Path, default=Path("artifacts"))
-    parser.add_argument("--experiments", type=Path, default=Path("docs/experiments.md"))
-    parser.add_argument("--figure-dir", type=Path, default=Path("docs/figures"))
+    parser.add_argument("--artifact-dir", type=Path, default=DEFAULT_ARTIFACT_DIR)
+    parser.add_argument("--experiments", type=Path)
+    parser.add_argument("--figure-dir", type=Path)
     parser.add_argument("--target", type=float, default=DEFAULT_TARGET)
     args = parser.parse_args()
     result = run_analysis(
@@ -224,8 +240,8 @@ def main() -> None:
         args.raw_dir,
         args.model_dir or kept_model_dir(args.artifact_dir),
         args.artifact_dir,
-        args.experiments,
-        args.figure_dir,
+        args.experiments or args.artifact_dir / "experiments.md",
+        args.figure_dir or args.artifact_dir / "figures",
         args.target,
     )
     for pair in result["pairs"][:3]:
