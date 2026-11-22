@@ -101,7 +101,7 @@ def write_class_counts(report: dict, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     labels = [item["label"] for item in report["classes"]]
     counts = [item["rows"] for item in report["classes"]]
-    figure, axis = plt.subplots(figsize=(7, 3.6))
+    figure, axis = plt.subplots(figsize=(max(7, len(labels) * 0.6), 3.6))
     axis.bar(labels, counts, color="#7f9e7a")
     axis.set_ylabel("drawings in the numpy file")
     axis.set_title("Quick, Draw! class counts")
@@ -134,7 +134,7 @@ def write_histogram(report: dict, destination: Path) -> None:
     axis.bar(np.arange(256), counts, width=1.0, color="#5c6b7a")
     axis.set_xlabel("stored pixel value")
     axis.set_ylabel("count in the probe")
-    axis.set_title("Pixel values across the six classes")
+    axis.set_title(f"Pixel values across {len(report['classes'])} classes")
     figure.tight_layout()
     figure.savefig(destination, dpi=140)
     plt.close(figure)
