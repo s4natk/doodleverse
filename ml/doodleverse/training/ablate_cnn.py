@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from doodleverse.classes import LEGACY_LABELS
 from doodleverse.data.splits import read_manifest
 from doodleverse.report import upsert_section
+from doodleverse.training import DEFAULT_ARTIFACT_DIR, DEFAULT_MANIFEST, DEFAULT_TRACKING_DIR
+from doodleverse.training.export import sha256
 from doodleverse.training.train_baseline import load_train_and_val
 from doodleverse.training.train_cnn import run_cnn
 
@@ -23,11 +26,15 @@ def _read(run_dir: Path) -> tuple[dict, dict]:
     return report, history
 
 
-def _matches(run_dir: Path, momentum: float, interpolation: str) -> bool:
+def _matches(run_dir: Path, momentum: float, interpolation: str, manifest_sha256: str) -> bool:
     if not (run_dir / "metrics.json").exists():
         return False
     saved = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
-    return saved.get("bn_momentum") == momentum and saved.get("interpolation") == interpolation
+    return (
+        saved.get("bn_momentum") == momentum
+        and saved.get("interpolation") == interpolation
+        and saved.get("manifest_sha256") == manifest_sha256
+    )
 
 
 def _stability(history: dict) -> tuple[float, float]:
@@ -36,11 +43,11 @@ def _stability(history: dict) -> tuple[float, float]:
     return accuracy[0], max([0.0, *drops])
 
 
-def ablation_section(rows: list[dict]) -> str:
+def ablation_section(rows: list[dict], class_count: int = len(LEGACY_LABELS)) -> str:
     defaults = rows[0]
-    chance = 1 / 6
+    chance = 1 / class_count
     start = (
-        f"{defaults['first']:.3f}, chance for six classes,"
+        f"{defaults['first']:.3f}, chance for {class_count} classes,"
         if abs(defaults["first"] - chance) < 0.005
         else f"{defaults['first']:.3f} (chance is {chance:.3f})"
     )
@@ -53,8 +60,7 @@ def ablation_section(rows: list[dict]) -> str:
         "20 epochs, early-stopping patience 4).",
         "",
         "Batch-norm momentum. Inference uses a moving average of each channel's mean and variance. At the "
-        "default momentum of 0.99 that average spans roughly the last 100 steps, and after one 132-step epoch "
-        "about a quarter of its weight still sits on the starting values. Momentum 0.9 spans roughly the last "
+        "default momentum of 0.99 that average spans roughly the last 100 steps. Momentum 0.9 spans roughly the last "
         "10 steps, so validation runs on statistics from the current weights.",
         "",
         "Shift interpolation. RandomTranslation moves each training image by a fractional number of pixels. "
@@ -95,11 +101,13 @@ def run_ablation(
     tracking_uri: Path,
 ) -> list[dict]:
     manifest = read_manifest(manifest_path)
+    labels = tuple(manifest["labels"])
+    manifest_digest = sha256(manifest_path)
     (x_train, y_train), (x_val, y_val) = load_train_and_val(manifest, raw_dir)
     kept_run = artifact_dir / "cnn-gap"
     rows = []
     for index, (name, momentum, interpolation) in enumerate(CONFIGS):
-        if _matches(kept_run, momentum, interpolation):
+        if _matches(kept_run, momentum, interpolation, manifest_digest):
             report, history = _read(kept_run)
         else:
             run_dir = artifact_dir / "ablation" / f"config-{index}"
@@ -114,6 +122,8 @@ def run_ablation(
                 interpolation=interpolation,
                 tracking_uri=tracking_uri,
                 run_name=f"ablation-momentum{momentum}-{interpolation}",
+                labels=labels,
+                manifest_sha256=manifest_digest,
             )
             report, history = _read(run_dir)
         first, drop = _stability(history)
@@ -128,7 +138,7 @@ def run_ablation(
                 "val_macro_f1": report["val_macro_f1"],
             }
         )
-    upsert_section(experiments_path, "CNN training fixes", ablation_section(rows))
+    upsert_section(experiments_path, "CNN training fixes", ablation_section(rows, len(labels)))
     summary = artifact_dir / "ablation" / "summary.json"
     summary.parent.mkdir(parents=True, exist_ok=True)
     summary.write_text(json.dumps(rows, indent=2), encoding="utf-8")
@@ -139,13 +149,16 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Measure the batch-norm and shift-interpolation fixes.")
-    parser.add_argument("--manifest", type=Path, default=Path("ml/splits/v1.json"))
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
-    parser.add_argument("--artifact-dir", type=Path, default=Path("artifacts"))
-    parser.add_argument("--experiments", type=Path, default=Path("docs/experiments.md"))
-    parser.add_argument("--tracking-uri", type=Path, default=Path("mlruns"))
+    parser.add_argument("--artifact-dir", type=Path, default=DEFAULT_ARTIFACT_DIR)
+    parser.add_argument("--experiments", type=Path)
+    parser.add_argument("--tracking-uri", type=Path, default=DEFAULT_TRACKING_DIR)
     args = parser.parse_args()
-    rows = run_ablation(args.manifest, args.raw_dir, args.artifact_dir, args.experiments, args.tracking_uri)
+    rows = run_ablation(
+        args.manifest, args.raw_dir, args.artifact_dir,
+        args.experiments or args.artifact_dir / "experiments.md", args.tracking_uri,
+    )
     for row in rows:
         print(f"{row['name']}: val accuracy {row['val_accuracy']:.3f}, largest drop {row['drop']:.3f}")
 
