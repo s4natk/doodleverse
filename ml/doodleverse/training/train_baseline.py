@@ -14,6 +14,8 @@ from doodleverse.data.load import load_split
 from doodleverse.data.splits import read_manifest
 from doodleverse.models.baseline import aligned_proba, flatten_bitmaps, make_classifier
 from doodleverse.tracking import log_run
+from doodleverse.training import DEFAULT_ARTIFACT_DIR, DEFAULT_MANIFEST, DEFAULT_TRACKING_DIR
+from doodleverse.training.export import sha256
 from doodleverse.training.metrics import classification_scores
 from doodleverse.training.plots import save_confusion
 
@@ -46,6 +48,8 @@ def run_baseline(
     out_dir: Path,
     max_iter: int = 2000,
     tracking_uri: Path | None = None,
+    labels: tuple[str, ...] = LABELS,
+    manifest_sha256: str | None = None,
 ) -> dict:
     """Fit one model per C on the full training split and keep the best validation macro-F1."""
 
@@ -57,7 +61,7 @@ def run_baseline(
     for c_value in C_GRID:
         model, converged = _fit(c_value, flat_train, y_train, max_iter)
         val_pred = model.predict(flat_val)
-        scores = classification_scores(y_val, val_pred, LABELS)
+        scores = classification_scores(y_val, val_pred, labels)
         trials.append(
             {
                 "C": c_value,
@@ -72,10 +76,10 @@ def run_baseline(
 
     model = best["model"]
     val_scores = best["scores"]
-    train_scores = classification_scores(y_train, model.predict(flat_train), LABELS)
-    matrix = confusion_matrix(y_val, best["val_pred"], labels=list(range(len(LABELS))))
-    save_confusion(matrix, list(LABELS), out_dir / "confusion_val.png", "Logistic regression validation")
-    joblib.dump({"model": model, "labels": list(LABELS), "C": best["C"]}, out_dir / "model.joblib")
+    train_scores = classification_scores(y_train, model.predict(flat_train), labels)
+    matrix = confusion_matrix(y_val, best["val_pred"], labels=list(range(len(labels))))
+    save_confusion(matrix, list(labels), out_dir / "confusion_val.png", "Logistic regression validation")
+    joblib.dump({"model": model, "labels": list(labels), "C": best["C"]}, out_dir / "model.joblib")
     report = {
         "model": "logistic_regression",
         "solver": "lbfgs",
@@ -90,10 +94,11 @@ def run_baseline(
         "per_class": val_scores["per_class"],
         "confusion_matrix": matrix.tolist(),
         "parameter_count": int(np.size(model.coef_) + np.size(model.intercept_)),
-        "labels": list(LABELS),
+        "labels": list(labels),
+        "manifest_sha256": manifest_sha256,
     }
     (out_dir / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    np.save(out_dir / "val_probabilities.npy", aligned_proba(model, flat_val, len(LABELS)))
+    np.save(out_dir / "val_probabilities.npy", aligned_proba(model, flat_val, len(labels)))
     if tracking_uri is not None:
         log_run(
             tracking_uri,
@@ -114,14 +119,18 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Train logistic regression on the train split.")
-    parser.add_argument("--manifest", type=Path, default=Path("ml/splits/v1.json"))
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
-    parser.add_argument("--out-dir", type=Path, default=Path("artifacts/baseline"))
-    parser.add_argument("--tracking-uri", type=Path, default=Path("mlruns"))
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_ARTIFACT_DIR / "baseline")
+    parser.add_argument("--tracking-uri", type=Path, default=DEFAULT_TRACKING_DIR)
     args = parser.parse_args()
     manifest = read_manifest(args.manifest)
     (x_train, y_train), (x_val, y_val) = load_train_and_val(manifest, args.raw_dir)
-    report = run_baseline(x_train, y_train, x_val, y_val, args.out_dir, tracking_uri=args.tracking_uri)
+    report = run_baseline(
+        x_train, y_train, x_val, y_val, args.out_dir, tracking_uri=args.tracking_uri,
+        labels=tuple(manifest["labels"]),
+        manifest_sha256=sha256(args.manifest),
+    )
     print(
         f"C {report['C']}  val accuracy {report['val_accuracy']:.3f}  "
         f"macro-F1 {report['val_macro_f1']:.3f}  converged {report['converged']}"

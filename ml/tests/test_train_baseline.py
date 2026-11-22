@@ -19,8 +19,8 @@ def test_baseline_searches_c_converges_and_is_repeatable(tmp_path):
     _write_bitmaps(raw, rows=24)
     manifest = make_manifest({label: 24 for label in LABELS}, seed=2, samples_per_class=12)
     (x_train, y_train), (x_val, y_val) = load_train_and_val(manifest, raw)
-    assert len(x_train) == 48
-    assert len(x_val) == 6
+    assert len(x_train) == 8 * len(LABELS)
+    assert len(x_val) == len(LABELS)
     first = run_baseline(x_train, y_train, x_val, y_val, tmp_path / "a", tracking_uri=tmp_path / "mlflow")
     second = run_baseline(x_train, y_train, x_val, y_val, tmp_path / "b")
     assert first["val_accuracy"] == second["val_accuracy"]
