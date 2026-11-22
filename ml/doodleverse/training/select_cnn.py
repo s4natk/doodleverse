@@ -11,6 +11,8 @@ import numpy as np
 from doodleverse.data.splits import read_manifest
 from doodleverse.models.cnn import CNN_VARIANTS
 from doodleverse.report import upsert_section
+from doodleverse.training import DEFAULT_ARTIFACT_DIR, DEFAULT_MANIFEST, DEFAULT_TRACKING_DIR
+from doodleverse.training.export import sha256
 from doodleverse.training.train_baseline import load_train_and_val
 from doodleverse.training.train_cnn import run_cnn
 
@@ -32,7 +34,7 @@ def kept_model_dir(artifact_dir: Path) -> Path:
     return run_dir(artifact_dir, "gap")
 
 
-def trained_report(directory: Path, variant: str) -> dict | None:
+def trained_report(directory: Path, variant: str, manifest_sha256: str | None = None) -> dict | None:
     """The saved report when it was trained with the current settings for this variant."""
 
     path = directory / "metrics.json"
@@ -44,6 +46,7 @@ def trained_report(directory: Path, variant: str) -> dict | None:
         and report.get("filters", list(CNN_VARIANTS["gap"])) == list(CNN_VARIANTS[variant])
         and report.get("bn_momentum") == 0.9
         and report.get("interpolation") == "nearest"
+        and (manifest_sha256 is None or report.get("manifest_sha256") == manifest_sha256)
     )
     return report if matches else None
 
@@ -139,11 +142,12 @@ def run_selection(
     import tensorflow as tf
 
     manifest = read_manifest(manifest_path)
+    manifest_digest = sha256(manifest_path)
     (x_train, y_train), (x_val, y_val) = load_train_and_val(manifest, raw_dir)
     reports = {}
     for variant in CANDIDATES:
         directory = run_dir(artifact_dir, variant)
-        report = trained_report(directory, variant)
+        report = trained_report(directory, variant, manifest_digest)
         if report is None:
             report = run_cnn(
                 x_train,
@@ -154,13 +158,16 @@ def run_selection(
                 seed=manifest["seed"],
                 tracking_uri=tracking_uri,
                 variant=variant,
+                labels=tuple(manifest["labels"]),
+                manifest_sha256=manifest_digest,
             )
         reports[variant] = report
-    models = {
-        variant: tf.keras.models.load_model(run_dir(artifact_dir, variant) / "model.keras", compile=False)
-        for variant in CANDIDATES
-    }
-    latency = interleaved_latency(models, x_val[:64])
+    with tf.device("/CPU:0"):
+        models = {
+            variant: tf.keras.models.load_model(run_dir(artifact_dir, variant) / "model.keras", compile=False)
+            for variant in CANDIDATES
+        }
+        latency = interleaved_latency(models, x_val[:64])
     rows = []
     for variant in CANDIDATES:
         report = reports[variant]
@@ -192,13 +199,16 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Train the narrow CNN and keep one of the two.")
-    parser.add_argument("--manifest", type=Path, default=Path("ml/splits/v1.json"))
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
-    parser.add_argument("--artifact-dir", type=Path, default=Path("artifacts"))
-    parser.add_argument("--experiments", type=Path, default=Path("docs/experiments.md"))
-    parser.add_argument("--tracking-uri", type=Path, default=Path("mlruns"))
+    parser.add_argument("--artifact-dir", type=Path, default=DEFAULT_ARTIFACT_DIR)
+    parser.add_argument("--experiments", type=Path)
+    parser.add_argument("--tracking-uri", type=Path, default=DEFAULT_TRACKING_DIR)
     args = parser.parse_args()
-    selection = run_selection(args.manifest, args.raw_dir, args.artifact_dir, args.experiments, args.tracking_uri)
+    selection = run_selection(
+        args.manifest, args.raw_dir, args.artifact_dir,
+        args.experiments or args.artifact_dir / "experiments.md", args.tracking_uri,
+    )
     for row in selection["candidates"]:
         print(
             f"{row['variant']:7s} macro-F1 {row['val_macro_f1']:.3f}  p50 {row['p50_ms']:.2f} ms  "

@@ -36,6 +36,7 @@ def test_saved_run_is_reused_only_with_the_current_settings(tmp_path):
     (tmp_path / "metrics.json").write_text(json.dumps(report), encoding="utf-8")
     assert trained_report(tmp_path, "narrow") == report
     assert trained_report(tmp_path, "gap") is None
+    assert trained_report(tmp_path, "narrow", "a" * 64) is None
     report["interpolation"] = "bilinear"
     (tmp_path / "metrics.json").write_text(json.dumps(report), encoding="utf-8")
     assert trained_report(tmp_path, "narrow") is None
