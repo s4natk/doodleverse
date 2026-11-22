@@ -11,7 +11,9 @@ import numpy as np
 
 def save_confusion(matrix: np.ndarray, labels: list[str], destination: Path, title: str) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    figure, axis = plt.subplots(figsize=(6.2, 5.2))
+    width = max(6.2, 0.55 * len(labels))
+    height = max(5.2, 0.48 * len(labels))
+    figure, axis = plt.subplots(figsize=(width, height))
     image = axis.imshow(matrix, cmap="Blues")
     axis.set_xticks(range(len(labels)), labels, rotation=45, ha="right")
     axis.set_yticks(range(len(labels)), labels)
