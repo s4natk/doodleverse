@@ -54,8 +54,8 @@ def is_complete(path: Path) -> bool:
 
 def bitmap_row_count(path: Path) -> int:
     array = np.load(path, mmap_mode="r")
-    if array.ndim != 2 or array.shape[1] != 784:
-        raise ValueError(f"{path} has shape {array.shape}; expected (N, 784).")
+    if array.ndim != 2 or array.shape[1] != 784 or array.dtype != np.uint8:
+        raise ValueError(f"{path} must be a uint8 array of 784-pixel rows.")
     return int(array.shape[0])
 
 
@@ -66,7 +66,7 @@ def download_bitmaps(raw_dir: Path, labels: tuple[str, ...] = LABELS) -> dict[st
     paths: dict[str, Path] = {}
     for label in labels:
         if label not in LABELS:
-            raise ValueError(f"{label} is not one of the six project classes.")
+            raise ValueError(f"{label} is not one of the project classes.")
         target = bitmap_path(raw_dir, label)
         if is_complete(target):
             paths[label] = target
