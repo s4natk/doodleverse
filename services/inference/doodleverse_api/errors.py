@@ -25,6 +25,7 @@ MESSAGES = {
     "too_many_strokes": f"A sketch can contain at most {MAX_STROKES} strokes.",
     "too_many_points": f"A sketch can contain at most {MAX_POINTS} points.",
     "payload_too_large": "The body is too large.",
+    "incompatible_model": "This recognizer needs a newer client. Reload and try again.",
     "timeout": "Recognition took too long. Try again.",
     "not_found": "No such route.",
     "method_not_allowed": "That method is not allowed here.",

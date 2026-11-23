@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from doodleverse.classes import LEGACY_LABELS
 from doodleverse_api.errors import error_response, install_handlers
 from doodleverse_api.limits import BodySizeLimit
 from doodleverse_api.model_store import fetch_model
@@ -74,9 +75,11 @@ def create_app(
     def model_info(request: Request) -> dict:
         return request.app.state.predictor.info()
 
-    @app.post("/predict", response_model=PredictResponse, responses={413: {}, 422: {}, 504: {}})
-    async def predict(body: PredictRequest, request: Request) -> dict | JSONResponse:
+    @app.post("/predict", response_model=PredictResponse, responses={409: {}, 413: {}, 422: {}, 504: {}})
+    async def predict(body: PredictRequest, request: Request, label_contract: int | None = None) -> dict | JSONResponse:
         predictor = request.app.state.predictor
+        if predictor.labels != LEGACY_LABELS and label_contract != len(predictor.labels):
+            return error_response(409, "incompatible_model")
         strokes = [[tuple(point) for point in stroke] for stroke in body.strokes]
         points = sum(len(stroke) for stroke in strokes)
         started = time.perf_counter()
