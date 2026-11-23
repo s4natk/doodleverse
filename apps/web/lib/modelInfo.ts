@@ -1,6 +1,9 @@
+import { LABELS, LEGACY_LABELS } from "./contract";
+
 /** What `GET /model/info` says about the model answering right now. See docs/api.md. */
 export type ModelInfo = {
   version: string;
+  classCount: number;
   parameters: number | null;
   fileBytes: number | null;
   testCount: number | null;
@@ -19,12 +22,20 @@ export function parseModelInfo(body: unknown): ModelInfo | null {
     return null;
   }
   const value = body as Record<string, unknown>;
-  if (typeof value.model_version !== "string") {
+  if (typeof value.model_version !== "string" || !Array.isArray(value.labels)) {
+    return null;
+  }
+  const labels = value.labels;
+  const supported = [LABELS, LEGACY_LABELS].some(
+    (ordered) => ordered.length === labels.length && ordered.every((label, index) => labels[index] === label),
+  );
+  if (!supported || (value.label_contract !== undefined && value.label_contract !== labels.length)) {
     return null;
   }
   const test = (typeof value.test === "object" && value.test !== null ? value.test : {}) as Record<string, unknown>;
   return {
     version: value.model_version,
+    classCount: labels.length,
     parameters: finite(value.parameter_count),
     fileBytes: finite(value.file_bytes),
     testCount: finite(test.count),

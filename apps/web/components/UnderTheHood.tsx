@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 
-import { LABELS } from "../lib/contract";
 import { apiBaseUrl, isMocked } from "../lib/inference";
 import { fetchModelInfo, type ModelInfo } from "../lib/modelInfo";
 import { at } from "../lib/motion";
@@ -65,7 +64,7 @@ export function UnderTheHood() {
   const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
   const note = {
     loading: "Asking the model about itself…",
-    live: `Read live from ${info?.version}, the model answering this site.`,
+    live: `Read live from ${info?.version}, the ${info?.classCount}-category model answering this site.`,
     unreachable: "The model's API is out of reach from here, so the live numbers are blank. The model card has them.",
     mocked: "This page runs with the mock recognizer, so there is no model to ask. The model card has the numbers.",
   }[status];
@@ -86,9 +85,8 @@ export function UnderTheHood() {
             </span>
           </Big>
           <p className="mt-3 max-w-lg text-sm leading-relaxed text-graphite">
-            On {show(info?.testCount, (count) => count.toLocaleString())} drawings it never saw while learning,{" "}
-            {show(info?.testCount, (count) => (count / LABELS.length).toLocaleString())} of each class, scored once
-            after the model, its rasterizer, and its thresholds were frozen. Macro-F1{" "}
+            On {show(info?.testCount, (count) => count.toLocaleString())} drawings it never saw while learning,
+            scored after the model, its rasterizer, and its thresholds were frozen. Macro-F1{" "}
             {show(info?.testMacroF1, (value) => value.toFixed(3))}.
           </p>
         </div>
