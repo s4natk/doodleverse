@@ -9,12 +9,13 @@ from pathlib import Path
 
 import numpy as np
 
-from doodleverse.classes import LABELS
+from doodleverse.classes import LABELS, LEGACY_LABELS
 from doodleverse.gate import accept
 from doodleverse.preprocess.bitmap import INPUT_SIZE
 from doodleverse.preprocess.strokes import RASTER_SIZE, strokes_to_model_input
 
 SIDECAR_FILE = "sidecar.json"
+MODEL_INPUT = {"size": INPUT_SIZE, "channels": 1, "dtype": "float32", "range": [0.0, 1.0], "polarity": "ink_high"}
 
 
 class ModelContractError(RuntimeError):
@@ -34,17 +35,23 @@ def read_sidecar(model_dir: Path) -> dict:
 
     sidecar = json.loads((model_dir / SIDECAR_FILE).read_text(encoding="utf-8"))
     problems = []
-    if sidecar["labels"] != list(LABELS):
-        problems.append(f"labels {sidecar['labels']} are not {list(LABELS)}")
-    if sidecar["input"]["size"] != INPUT_SIZE or sidecar["input"]["polarity"] != "ink_high":
-        problems.append(f"input {sidecar['input']} is not {INPUT_SIZE}×{INPUT_SIZE} ink_high")
+    if sidecar["labels"] not in (list(LEGACY_LABELS), list(LABELS)):
+        problems.append(f"labels {sidecar['labels']} must match the ordered legacy or current contract")
+    if any(sidecar["input"].get(key) != value for key, value in MODEL_INPUT.items()):
+        problems.append(f"input {sidecar['input']} does not match {MODEL_INPUT}")
     if sidecar["rasterizer"]["raster_size"] != RASTER_SIZE:
         problems.append(f"raster size {sidecar['rasterizer']['raster_size']} is not {RASTER_SIZE}")
     if _sha256(model_dir / sidecar["model_file"]) != sidecar["sha256"]:
         problems.append(f"{sidecar['model_file']} does not match the SHA-256 in {SIDECAR_FILE}")
+    if "model_version" in sidecar and sidecar["model_version"] != _model_version(sidecar):
+        problems.append("model version does not match the variant and SHA-256")
     if problems:
         raise ModelContractError(f"Cannot serve {model_dir}: " + "; ".join(problems) + ".")
     return sidecar
+
+
+def _model_version(sidecar: dict) -> str:
+    return f"{sidecar['variant']}-{sidecar['sha256'][:12]}"
 
 
 class Predictor:
@@ -52,7 +59,8 @@ class Predictor:
         import tensorflow as tf
 
         self.sidecar = read_sidecar(model_dir)
-        self.version = f"{self.sidecar['variant']}-{self.sidecar['sha256'][:12]}"
+        self.version = _model_version(self.sidecar)
+        self.labels = tuple(self.sidecar["labels"])
         self.stroke_width = int(self.sidecar["rasterizer"]["stroke_width"])
         self.pad_fraction = float(self.sidecar["rasterizer"]["pad_fraction"])
         self.min_score = float(self.sidecar["gate"]["min_score"])
@@ -64,7 +72,11 @@ class Predictor:
             lambda batch: model(batch, training=False),
             input_signature=[tf.TensorSpec([None, INPUT_SIZE, INPUT_SIZE, 1], tf.float32)],
         )
-        self._forward(tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 1], tf.float32))
+        probe = np.asarray(self._forward(tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 1], tf.float32)))
+        if probe.shape != (1, len(self.labels)):
+            raise ModelContractError(
+                f"{self.version} returned shape {probe.shape} for {len(self.labels)} declared labels."
+            )
 
     def rasterize(self, strokes: list, width: int, height: int) -> np.ndarray:
         return strokes_to_model_input(strokes, width, height, self.stroke_width, self.pad_fraction)
@@ -76,7 +88,7 @@ class Predictor:
         started = time.perf_counter()
         probs = self.probabilities(self.rasterize(strokes, width, height))
         order = np.argsort(-probs, kind="stable")[:3]
-        top3 = [{"label": LABELS[index], "score": float(probs[index])} for index in order]
+        top3 = [{"label": self.labels[index], "score": float(probs[index])} for index in order]
         return {
             "label": top3[0]["label"],
             "score": top3[0]["score"],
@@ -98,6 +110,7 @@ class Predictor:
             "file_bytes": sidecar["file_bytes"],
             "sha256": sidecar["sha256"],
             "labels": sidecar["labels"],
+            "label_contract": len(self.labels),
             "input": sidecar["input"],
             "rasterizer": sidecar["rasterizer"],
             "gate": sidecar["gate"],
