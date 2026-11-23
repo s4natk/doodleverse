@@ -15,7 +15,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from doodleverse.classes import LABELS
 from doodleverse.data.download import bitmap_path
 from doodleverse.data.ndjson import CANVAS_SIZE, read_drawings
 from doodleverse.data.splits import read_manifest
@@ -24,6 +23,7 @@ from doodleverse.preprocess.strokes import PAD_FRACTION, STROKE_WIDTH, strokes_t
 from doodleverse.preprocess.validate import SketchValidationError, validate_sketch
 from doodleverse.report import upsert_section
 from doodleverse.tracking import log_run
+from doodleverse.training import DEFAULT_ARTIFACT_DIR, DEFAULT_MANIFEST, DEFAULT_TRACKING_DIR
 from doodleverse.training.gate import gate_stats
 from doodleverse.training.metrics import classification_scores
 
@@ -44,7 +44,8 @@ def load_sample(manifest: dict, raw_dir: Path, cache_dir: Path, per_class: int) 
 
     strokes, targets, bitmaps = [], [], []
     lines_read, rejected = {}, {}
-    for target, label in enumerate(LABELS):
+    labels = manifest["labels"]
+    for target, label in enumerate(labels):
         drawings = read_drawings(label, per_class, manifest_indices(manifest, label), cache_dir)
         lines_read[label] = drawings[-1][0] + 1
         kept = []
@@ -61,6 +62,7 @@ def load_sample(manifest: dict, raw_dir: Path, cache_dir: Path, per_class: int) 
         strokes.extend(drawing for _, drawing in kept)
         targets.extend([target] * len(kept))
     return {
+        "labels": labels,
         "strokes": strokes,
         "y": np.asarray(targets, dtype=np.int64),
         "bitmaps": np.concatenate(bitmaps),
@@ -98,10 +100,9 @@ def roll_within_class(images: np.ndarray, y: np.ndarray) -> np.ndarray:
     return rolled
 
 
-def score(model, images: np.ndarray, y: np.ndarray, gate: dict) -> dict:
-    probs = model.predict(images[..., None], batch_size=512, verbose=0)
+def score(probs: np.ndarray, y: np.ndarray, gate: dict, labels: list[str]) -> dict:
     predicted = probs.argmax(axis=1)
-    scores = classification_scores(y, predicted, LABELS)
+    scores = classification_scores(y, predicted, labels)
     stats = gate_stats(probs, y, gate["min_score"], gate["min_margin"])
     true_prob = probs[np.arange(len(y)), y]
     return {
@@ -126,12 +127,14 @@ def evaluate(
     if images is None:
         images = rasterize(sample["strokes"], stroke_width, pad_fraction)
     y = sample["y"]
+    labels = sample["labels"]
+    probs = model.predict(images[..., None], batch_size=512, verbose=0)
     return {
         "stroke_width": stroke_width,
         "pad_fraction": pad_fraction,
-        "all": score(model, images, y, gate),
-        "tune": score(model, images[tune], y[tune], gate),
-        "check": score(model, images[~tune], y[~tune], gate),
+        "all": score(probs, y, gate, labels),
+        "tune": score(probs[tune], y[tune], gate, labels),
+        "check": score(probs[~tune], y[~tune], gate, labels),
         **agreement(images, sample["bitmaps"]),
     }
 
@@ -144,7 +147,8 @@ def pick(grid: list[dict]) -> dict:
 
 def save_examples(sample: dict, settings: list[tuple[str, int, float]], destination: Path, per_class: int = 2) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    columns = [int(index) for label in range(len(LABELS)) for index in np.flatnonzero(sample["y"] == label)[:per_class]]
+    labels = sample["labels"]
+    columns = [int(index) for label in range(len(labels)) for index in np.flatnonzero(sample["y"] == label)[:per_class]]
     rows = [("Google bitmap", sample["bitmaps"][columns])]
     for name, width, pad in settings:
         rows.append((name, rasterize([sample["strokes"][index] for index in columns], width, pad)))
@@ -156,7 +160,7 @@ def save_examples(sample: dict, settings: list[tuple[str, int, float]], destinat
             axis.set_xticks([])
             axis.set_yticks([])
             if row == 0:
-                axis.set_title(LABELS[sample["y"][columns[column]]], fontsize=7)
+                axis.set_title(labels[sample["y"][columns[column]]], fontsize=7)
             if column == 0:
                 axis.set_ylabel(name, rotation=0, ha="right", va="center", fontsize=7)
     figure.suptitle("The same held-out drawings: Google's bitmap and our raster of the strokes", fontsize=9)
@@ -282,13 +286,15 @@ def run_skew(
     model = tf.keras.models.load_model(model_dir / "model.keras", compile=False)
     sample = load_sample(manifest, raw_dir, cache_dir, per_class)
     y = sample["y"]
+    labels = sample["labels"]
     tune = np.arange(len(y)) % 2 == 0
 
     before_images = rasterize(sample["strokes"], *BEFORE)
     before = evaluate(model, sample, tune, gate, *BEFORE, images=before_images)
     same = before["correlation"]
     other = agreement(before_images, roll_within_class(sample["bitmaps"], y))["correlation"]
-    bitmaps = score(model, sample["bitmaps"], y, gate)
+    bitmap_probs = model.predict(sample["bitmaps"][..., None], batch_size=512, verbose=0)
+    bitmaps = score(bitmap_probs, y, gate, labels)
     gap = bitmaps["accuracy"] - before["all"]["accuracy"]
 
     grid = []
@@ -304,6 +310,7 @@ def run_skew(
 
     summary = {
         "per_class": per_class,
+        "count": len(y),
         "lines_read": int(sum(sample["lines_read"].values())),
         "skipped": int(sum(sample["lines_read"].values()) - len(y) - sum(sample["rejected"].values())),
         "rejected": int(sum(sample["rejected"].values())),
@@ -312,7 +319,7 @@ def run_skew(
         "validation_macro_f1": report["val_macro_f1"],
         "gate": gate,
         "bitmaps": bitmaps,
-        "bitmaps_check": score(model, sample["bitmaps"][~tune], y[~tune], gate),
+        "bitmaps_check": score(bitmap_probs[~tune], y[~tune], gate, labels),
         "before": before,
         "chosen": chosen,
         "shipped": shipped,
@@ -354,14 +361,14 @@ def main() -> None:
     from doodleverse.training.select_cnn import kept_model_dir
 
     parser = argparse.ArgumentParser(description="Score the kept CNN on held-out strokes through the rasterizer.")
-    parser.add_argument("--manifest", type=Path, default=Path("ml/splits/v1.json"))
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--cache-dir", type=Path, default=Path("data/strokes"))
     parser.add_argument("--model-dir", type=Path, help="Defaults to the run kept by select_cnn.")
-    parser.add_argument("--artifact-dir", type=Path, default=Path("artifacts"))
-    parser.add_argument("--experiments", type=Path, default=Path("docs/experiments.md"))
-    parser.add_argument("--figure-dir", type=Path, default=Path("docs/figures"))
-    parser.add_argument("--tracking-uri", type=Path, default=Path("mlruns"))
+    parser.add_argument("--artifact-dir", type=Path, default=DEFAULT_ARTIFACT_DIR)
+    parser.add_argument("--experiments", type=Path)
+    parser.add_argument("--figure-dir", type=Path)
+    parser.add_argument("--tracking-uri", type=Path, default=DEFAULT_TRACKING_DIR)
     parser.add_argument("--per-class", type=int, default=SAMPLE_PER_CLASS)
     args = parser.parse_args()
     summary = run_skew(
@@ -371,8 +378,8 @@ def main() -> None:
         args.model_dir or kept_model_dir(args.artifact_dir),
         args.artifact_dir / "gate.json",
         args.artifact_dir,
-        args.experiments,
-        args.figure_dir,
+        args.experiments or args.artifact_dir / "experiments.md",
+        args.figure_dir or args.artifact_dir / "figures",
         args.tracking_uri,
         args.per_class,
     )
