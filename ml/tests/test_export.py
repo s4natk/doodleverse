@@ -14,7 +14,7 @@ def test_export_reloads_drops_optimizer_state_and_writes_the_sidecar(tmp_path, t
     sidecar = export_model(run, gate_path, manifest_path, out)
 
     probs = check_reload(out / "model.keras")
-    assert probs.shape == (2, 6)
+    assert probs.shape == (2, len(LABELS))
     np.testing.assert_allclose(probs.sum(axis=1), 1.0, atol=1e-5)
     assert (out / "model.keras").stat().st_size < (run / "model.keras").stat().st_size
 
@@ -29,6 +29,8 @@ def test_export_reloads_drops_optimizer_state_and_writes_the_sidecar(tmp_path, t
     assert sidecar["gate"] == {"min_score": 0.0, "min_margin": 0.7, "target": 0.99}
     assert sidecar["file_bytes"] == (out / "model.keras").stat().st_size
     assert sidecar["sha256"] == sha256(out / "model.keras")
+    assert sidecar["model_version"] == f"gap-{sidecar['sha256'][:12]}"
+    assert sidecar["split"]["manifest_sha256"] == sha256(manifest_path)
     assert sidecar["test"] is None
     assert set(sidecar["git"]) == {"commit", "dirty"}
 
@@ -50,3 +52,12 @@ def test_a_test_scored_export_is_not_overwritten(tmp_path, trained_run):
     (out / "sidecar.json").write_text(json.dumps(sidecar), encoding="utf-8")
     with pytest.raises(RuntimeError, match="test-scored export"):
         export_model(run, gate_path, manifest_path, out)
+
+
+def test_gate_digest_must_match_the_selected_weights(tmp_path, trained_run):
+    run, gate_path, manifest_path = trained_run
+    gate = json.loads(gate_path.read_text(encoding="utf-8"))
+    gate["training_sha256"] = "0" * 64
+    gate_path.write_text(json.dumps(gate), encoding="utf-8")
+    with pytest.raises(ValueError, match="gate was not chosen"):
+        export_model(run, gate_path, manifest_path, tmp_path / "model")

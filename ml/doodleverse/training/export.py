@@ -14,6 +14,7 @@ from doodleverse.data.splits import read_manifest
 from doodleverse.preprocess.bitmap import INPUT_SIZE
 from doodleverse.preprocess.strokes import PAD_FRACTION, RASTER_SIZE, STROKE_WIDTH
 from doodleverse.report import upsert_section
+from doodleverse.training import DEFAULT_ARTIFACT_DIR, DEFAULT_MANIFEST
 
 MODEL_FILE = "model.keras"
 SIDECAR_FILE = "sidecar.json"
@@ -38,8 +39,8 @@ def git_state() -> dict:
     return {"commit": head.stdout.strip(), "dirty": bool(status.stdout.strip())}
 
 
-def check_reload(path: Path) -> np.ndarray:
-    """Reload the export and require six probabilities per row that sum to 1."""
+def check_reload(path: Path, labels: tuple[str, ...] = LABELS) -> np.ndarray:
+    """Reload the export and require one probability per declared label, summing to 1."""
 
     import tensorflow as tf
 
@@ -47,7 +48,7 @@ def check_reload(path: Path) -> np.ndarray:
     probe = np.zeros((2, INPUT_SIZE, INPUT_SIZE, 1), dtype=np.float32)
     probe[1, 8:20, 8:20, 0] = 1.0
     probs = np.asarray(model(probe, training=False))
-    if probs.shape != (2, len(LABELS)) or not np.allclose(probs.sum(axis=1), 1.0, atol=1e-5):
+    if probs.shape != (2, len(labels)) or not np.allclose(probs.sum(axis=1), 1.0, atol=1e-5):
         raise RuntimeError(f"Reloaded export returned shape {probs.shape} with row sums {probs.sum(axis=1)}.")
     return probs
 
@@ -56,14 +57,16 @@ def build_sidecar(model_path: Path, report: dict, gate: dict, manifest_path: Pat
     import keras
     import tensorflow as tf
 
+    digest = sha256(model_path)
     return {
         "model_file": model_path.name,
-        "sha256": sha256(model_path),
+        "sha256": digest,
+        "model_version": f"{report['variant']}-{digest[:12]}",
         "file_bytes": model_path.stat().st_size,
         "variant": report["variant"],
         "filters": report.get("filters", [32, 64, 128]),
         "parameter_count": report["parameter_count"],
-        "labels": list(LABELS),
+        "labels": manifest["labels"],
         "input": {
             "size": INPUT_SIZE,
             "channels": 1,
@@ -82,6 +85,8 @@ def build_sidecar(model_path: Path, report: dict, gate: dict, manifest_path: Pat
         "test": None,
         "split": {
             "manifest": manifest_path.as_posix(),
+            "manifest_sha256": sha256(manifest_path),
+            "dataset_version": manifest.get("version", "v1"),
             "seed": manifest["seed"],
             "samples_per_class": manifest["samples_per_class"],
         },
@@ -97,10 +102,10 @@ def export_section(sidecar: dict, training_bytes: int) -> str:
         [
             "## Export",
             "",
-            f"`artifacts/model/{sidecar['model_file']}` is the {sidecar['variant']} CNN saved without optimizer "
+            f"`{sidecar['model_file']}` is the {sidecar['variant']} CNN saved without optimizer "
             f"state: {sidecar['file_bytes'] / 1024:,.0f} KB, against {training_bytes / 1024:,.0f} KB for the training "
             "save, which also holds Adam's two moment estimates for every weight. The export is reloaded before the "
-            "sidecar is written and has to return six probabilities that sum to 1.",
+            f"sidecar is written and has to return {len(sidecar['labels'])} probabilities that sum to 1.",
             "",
             "`sidecar.json` sits next to it with what serving needs and what produced the file: labels in softmax "
             f"order, input size {sidecar['input']['size']} and `{sidecar['input']['polarity']}` polarity, the "
@@ -130,10 +135,22 @@ def export_model(
     if sidecar_path.exists() and json.loads(sidecar_path.read_text(encoding="utf-8")).get("test") is not None:
         raise RuntimeError(f"{out_dir} holds a test-scored export. Move it aside before exporting again.")
     manifest = read_manifest(manifest_path)
+    labels = manifest["labels"]
+    manifest_digest = sha256(manifest_path)
+    source = model_dir / MODEL_FILE
+    if report.get("labels", labels) != labels or report.get("manifest_sha256", manifest_digest) != manifest_digest:
+        raise ValueError("The training report does not match the export manifest.")
+    if gate.get("manifest_sha256", manifest_digest) != manifest_digest or (
+        "training_sha256" in gate and gate["training_sha256"] != sha256(source)
+    ):
+        raise ValueError("The gate was not chosen for this model and manifest.")
     out_dir.mkdir(parents=True, exist_ok=True)
     model_path = out_dir / MODEL_FILE
-    tf.keras.models.load_model(model_dir / "model.keras", compile=False).save(model_path)
-    check_reload(model_path)
+    model = tf.keras.models.load_model(source, compile=False)
+    if model.output_shape[-1] != len(labels):
+        raise ValueError("The model output count does not match the export manifest.")
+    model.save(model_path)
+    check_reload(model_path, tuple(labels))
     sidecar = build_sidecar(model_path, report, gate, manifest_path, manifest)
     sidecar_path.write_text(json.dumps(sidecar, indent=2), encoding="utf-8")
     if experiments_path is not None:
@@ -148,20 +165,21 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Export the kept CNN with its sidecar.")
     parser.add_argument("--model-dir", type=Path, help="Defaults to the run kept by select_cnn.")
-    parser.add_argument("--artifact-dir", type=Path, default=Path("artifacts"))
-    parser.add_argument("--manifest", type=Path, default=Path("ml/splits/v1.json"))
-    parser.add_argument("--out-dir", type=Path, default=Path("artifacts/model"))
-    parser.add_argument("--experiments", type=Path, default=Path("docs/experiments.md"))
+    parser.add_argument("--artifact-dir", type=Path, default=DEFAULT_ARTIFACT_DIR)
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument("--out-dir", type=Path)
+    parser.add_argument("--experiments", type=Path)
     args = parser.parse_args()
+    out_dir = args.out_dir or args.artifact_dir / "model"
     sidecar = export_model(
         args.model_dir or kept_model_dir(args.artifact_dir),
         args.artifact_dir / "gate.json",
         args.manifest,
-        args.out_dir,
-        args.experiments,
+        out_dir,
+        args.experiments or args.artifact_dir / "experiments.md",
     )
     print(
-        f"wrote {args.out_dir / MODEL_FILE} ({sidecar['file_bytes'] / 1024:.0f} KB, sha256 {sidecar['sha256'][:12]}) "
+        f"wrote {out_dir / MODEL_FILE} ({sidecar['file_bytes'] / 1024:.0f} KB, sha256 {sidecar['sha256'][:12]}) "
         f"and {SIDECAR_FILE}"
     )
 
