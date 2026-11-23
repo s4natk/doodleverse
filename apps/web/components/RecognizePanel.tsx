@@ -22,9 +22,10 @@ const PRIMARY = "btn-ink w-full bg-marker px-5 py-3 text-base text-white";
 const QUIET =
   "self-start text-sm font-semibold text-graphite decoration-marker decoration-2 underline-offset-4 hover:text-ink hover:underline";
 const CHOICE =
-  "flex items-center gap-2 rounded-lg border-2 border-ink/15 bg-sheet px-3 py-2 text-sm font-medium transition " +
+  "flex items-center rounded-lg border-2 border-ink/15 bg-sheet py-2 font-medium transition " +
   "hover:border-ink hover:bg-lime";
 const HAND = "font-hand text-xl leading-none text-graphite";
+const CATEGORY_GRID = "grid grid-cols-2 gap-1.5 min-[380px]:grid-cols-3";
 
 function Spinner() {
   return (
@@ -40,9 +41,9 @@ function TopThree({ prediction, onPick }: { prediction: Prediction; onPick: (lab
     <ul className="flex flex-col gap-1.5" aria-label="Top three guesses">
       {prediction.top3.map((guess) => (
         <li key={guess.label}>
-          <button type="button" className={`${CHOICE} w-full text-left`} onClick={() => onPick(guess.label)}>
+          <button type="button" className={`${CHOICE} w-full gap-2 px-3 text-left text-sm`} onClick={() => onPick(guess.label)}>
             <LabelIcon label={guess.label} className={LABEL_COLOR[guess.label]} strokeWidth={2.2} />
-            <span className="w-14 capitalize">{guess.label}</span>
+            <span className="min-w-16 capitalize">{guess.label}</span>
             <span className="h-2 flex-1 overflow-hidden rounded-full border border-ink/20 bg-paper">
               <span className="block h-full rounded-full bg-marker" style={{ width: `${guess.score * 100}%` }} />
             </span>
@@ -54,19 +55,19 @@ function TopThree({ prediction, onPick }: { prediction: Prediction; onPick: (lab
   );
 }
 
-function AllSix({ onPick }: { onPick: (label: Label) => void }) {
+function AllCategories({ onPick }: { onPick: (label: Label) => void }) {
   return (
-    <div>
-      <p className={`${HAND} mb-2`}>something else?</p>
-      <div className="grid grid-cols-3 gap-1.5">
+    <details>
+      <summary className={`${HAND} mb-2 cursor-pointer`}>Something else?</summary>
+      <div className={CATEGORY_GRID} role="group" aria-label="All categories">
         {LABELS.map((label) => (
-          <button key={label} type="button" className={`${CHOICE} justify-center px-2 capitalize`} onClick={() => onPick(label)}>
-            <LabelIcon label={label} className={LABEL_COLOR[label]} width={16} height={16} strokeWidth={2.2} />
+          <button key={label} type="button" className={`${CHOICE} justify-center gap-1 px-1.5 text-xs capitalize`} onClick={() => onPick(label)}>
+            <LabelIcon label={label} className={`${LABEL_COLOR[label]} shrink-0`} width={16} height={16} strokeWidth={2.2} />
             {label}
           </button>
         ))}
       </div>
-    </div>
+    </details>
   );
 }
 
@@ -102,13 +103,13 @@ export function RecognizePanel({ flow, canRecognize, mocked, onRecognize, onConf
         <>
           <div>
             <h2 className="font-display text-2xl font-extrabold tracking-tight">What did you draw?</h2>
-            <p className="mt-1 text-sm text-graphite">Finish one drawing, then ask. It knows these six:</p>
+            <p className="mt-1 text-sm text-graphite">Finish one drawing, then ask. You can add any of these to the world.</p>
           </div>
-          <ul className="grid grid-cols-3 gap-1.5" aria-label="What it knows">
+          <ul className={CATEGORY_GRID} aria-label="World categories">
             {LABELS.map((label) => (
               <li
                 key={label}
-                className="flex items-center gap-1.5 rounded-lg border-2 border-ink/10 bg-paper px-2.5 py-2 text-sm font-medium capitalize"
+                className="flex items-center gap-1.5 rounded-lg border-2 border-ink/10 bg-paper px-1.5 py-2 text-xs font-medium capitalize sm:text-sm"
               >
                 <LabelIcon label={label} className={LABEL_COLOR[label]} width={16} height={16} strokeWidth={2.2} />
                 {label}
@@ -150,7 +151,7 @@ export function RecognizePanel({ flow, canRecognize, mocked, onRecognize, onConf
             Yes, it&apos;s a {flow.prediction.label}
           </button>
           <TopThree prediction={flow.prediction} onPick={onPick} />
-          <AllSix onPick={onPick} />
+          <AllCategories onPick={onPick} />
           <Answered prediction={flow.prediction} />
           {keepDrawing}
         </>
@@ -165,7 +166,7 @@ export function RecognizePanel({ flow, canRecognize, mocked, onRecognize, onConf
             </p>
           </div>
           <TopThree prediction={flow.prediction} onPick={onPick} />
-          <AllSix onPick={onPick} />
+          <AllCategories onPick={onPick} />
           <Answered prediction={flow.prediction} />
           {keepDrawing}
         </>

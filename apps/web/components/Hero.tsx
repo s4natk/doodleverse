@@ -32,12 +32,12 @@ export function Hero() {
           Sketch one thing and a small CNN trained on Quick, Draw! names it. Confirm, and your drawing moves into a world
           that reacts: suns bring daylight, tapped clouds rain, trees grow, and cats keep clear of cars.
         </p>
-        <ul className="mt-7 flex flex-wrap gap-2.5" aria-label="What it can recognize">
+        <ul className="mt-7 flex flex-wrap gap-2.5" aria-label="What you can add to the world">
           {LABELS.map((label, index) => (
             <li
               key={label}
-              className={`pop ${TILT[index]} inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-sheet px-3 py-1.5 text-sm font-semibold capitalize shadow-ink-sm`}
-              style={at(1.5 + index * 0.07)}
+              className={`pop ${TILT[index % TILT.length]} inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-sheet px-3 py-1.5 text-sm font-semibold capitalize shadow-ink-sm`}
+              style={at(1.5 + index * 0.04)}
             >
               <LabelIcon label={label} className={LABEL_COLOR[label]} width={16} height={16} strokeWidth={2.2} />
               {label}
