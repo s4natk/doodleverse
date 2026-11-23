@@ -6,11 +6,11 @@ import path from "node:path";
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
 import { shapes, type Stroke } from "../e2e/support";
-import { LABELS, type Label } from "../lib/contract";
+import { LEGACY_LABELS, type Label } from "../lib/contract";
 import type { Sketch } from "../lib/world/layout";
 import type { WorldStats } from "../lib/world/scene";
 
-/** Four of each class: about what a person places in a few minutes of drawing. */
+/** Keep the original 24-entity scenario for comparison across builds. */
 const PER_CLASS = 4;
 const SETTLE_MS = 3000;
 const WINDOW_MS = 10_000;
@@ -52,7 +52,7 @@ function rounded(value: unknown): unknown {
 }
 
 /** Strokes for the `index`-th drawing of a class, spread across a canvas of this size. */
-function drawing(label: Label, index: number, { width, height }: { width: number; height: number }): Stroke[] {
+function drawing(label: (typeof LEGACY_LABELS)[number], index: number, { width, height }: { width: number; height: number }): Stroke[] {
   const x = width * (0.12 + 0.24 * index);
   switch (label) {
     case "sun":
@@ -133,7 +133,7 @@ function installed(name: string): string {
   return JSON.parse(readFileSync(path.join(WEB, "node_modules", name, "package.json"), "utf8")).version;
 }
 
-test("frames per second, empty and with four of each class", async ({ page, browser, browserName }) => {
+test("frames per second, empty and with four of each original class", async ({ page, browser, browserName }) => {
   await page.goto("/draw");
   await page.waitForFunction(() => window.__doodleverseWorld !== undefined);
   const cdp = await page.context().newCDPSession(page);
@@ -145,7 +145,7 @@ test("frames per second, empty and with four of each class", async ({ page, brow
   await page.waitForTimeout(SETTLE_MS);
   const empty = await measure(page, cdp);
 
-  const sketches = LABELS.flatMap((label) =>
+  const sketches = LEGACY_LABELS.flatMap((label) =>
     Array.from({ length: PER_CLASS }, (_, index) => sketch(label, drawing(label, index, canvas), canvas)),
   );
   await page.evaluate((all) => all.forEach((one) => window.__doodleverseWorld!.spawn(one)), sketches);
@@ -159,7 +159,7 @@ test("frames per second, empty and with four of each class", async ({ page, brow
   });
   await page.waitForTimeout(SETTLE_MS);
   const busy = await stats(page);
-  expect(busy).toMatchObject({ entities: LABELS.length * PER_CLASS, raining: PER_CLASS, bodies: 3 + PER_CLASS });
+  expect(busy).toMatchObject({ entities: LEGACY_LABELS.length * PER_CLASS, raining: PER_CLASS, bodies: 3 + PER_CLASS });
   const full = await measure(page, cdp);
 
   const environment = await page.evaluate(() => {

@@ -10,7 +10,23 @@ export const STROKE: Record<Label, number> = {
   flower: 0xc2588a,
   car: 0x3f6fa8,
   cat: 0x7a5747,
+  star: 0xffdc84,
+  moon: 0xe2dcff,
+  rainbow: 0xe56a8e,
+  bush: 0x3b8063,
+  bus: 0xd48937,
+  bicycle: 0x5b60ab,
+  dog: 0x9d6341,
+  bird: 0xa34e78,
+  fish: 0x62cfda,
+  house: 0xb26a5d,
+  mountain: 0x6b779c,
 };
+
+export const RAINBOW_BANDS = [STROKE.rainbow, 0xfaad56, 0xf5d777, 0x7cc593, 0x75b9df, 0xa48bd7] as const;
+export const FISH_RIPPLES = 0xa6dce9;
+export const STAR_GLOW_TINT = 0xffe6a6;
+export const MOON_GLOW_TINT = 0xc8caff;
 
 export const CLOUD_OUTLINE = 0x8fa7bf;
 export const RAIN = 0x5f93d6;

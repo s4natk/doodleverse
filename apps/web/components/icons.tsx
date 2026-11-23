@@ -182,5 +182,79 @@ export function LabelIcon({ label, ...props }: IconProps & { label: Label }) {
           <path d="M9.5 12.5h.01M14.5 12.5h.01M12 14.5v1M3.5 15l4-.5M3.5 17.5l4-1M20.5 15l-4-.5M20.5 17.5l-4-1" />
         </Icon>
       );
+    case "star":
+      return (
+        <Icon {...props}>
+          <path d="m12 3 2.8 5.8 6.4 1-4.6 4.4 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.4 6.4-1L12 3Z" />
+        </Icon>
+      );
+    case "moon":
+      return (
+        <Icon {...props}>
+          <path d="M19.8 15.9A8.7 8.7 0 0 1 8.1 4.2a8.8 8.8 0 1 0 11.7 11.7Z" />
+        </Icon>
+      );
+    case "rainbow":
+      return (
+        <Icon {...props}>
+          <path d="M3 17.5v-1a9 9 0 0 1 18 0v1M6.5 17.5v-1a5.5 5.5 0 0 1 11 0v1M10 17.5v-1a2 2 0 0 1 4 0v1" />
+        </Icon>
+      );
+    case "bush":
+      return (
+        <Icon {...props}>
+          <path d="M6.3 18H18a3.5 3.5 0 1 0-.4-7A5 5 0 0 0 8 9.9a4 4 0 1 0-1.7 8.1Z" />
+          <path d="M10 18v-4l-2-1M14 18v-3l2-2" />
+        </Icon>
+      );
+    case "bus":
+      return (
+        <Icon {...props}>
+          <path d="M5 17H3V8a2 2 0 0 1 2-2h12a3 3 0 0 1 3 3v8h-2M9 17h5M3 12h17M8 6v6M13 6v6" />
+          <circle cx="7" cy="17.5" r="2" />
+          <circle cx="16" cy="17.5" r="2" />
+        </Icon>
+      );
+    case "bicycle":
+      return (
+        <Icon {...props}>
+          <circle cx="5.5" cy="16.5" r="3.5" />
+          <circle cx="18.5" cy="16.5" r="3.5" />
+          <path d="m5.5 16.5 4-7 3.5 7H5.5M13 16.5l3.8-6M18.5 16.5l-2.7-9h2.4M7.6 9.5H11" />
+        </Icon>
+      );
+    case "dog":
+      return (
+        <Icon {...props}>
+          <path d="M7 7.7a6 6 0 0 1 10 0M7 8 4.7 6.5 3 13.1l3.1 1.3M17 8l2.3-1.5 1.7 6.6-3.1 1.3M6.1 14.4c0 3.2 2.5 5.3 5.9 5.3s5.9-2.1 5.9-5.3" />
+          <path d="M8.7 12.4h.01M15.3 12.4h.01M11 15h2l-1 1-1-1ZM12 16v1.1" />
+        </Icon>
+      );
+    case "bird":
+      return (
+        <Icon {...props}>
+          <path d="M4 15.5 8 12c2-.1 3.6-1.3 4.6-3.2a4 4 0 0 1 7.2 1l2.2 1.7-2.5 1a7.5 7.5 0 0 1-7.7 6H8.1l-3.8 2 1.2-3.4L4 15.5Z" />
+          <path d="M9 15.5c3.4.2 4.5-.7 5.8-2.3M17.3 9.9h.01" />
+        </Icon>
+      );
+    case "fish":
+      return (
+        <Icon {...props}>
+          <path d="M3 12c3.6-5.5 9.4-6 13.2 0L21 8v8l-4.8-4C12.4 18 6.6 17.5 3 12Z" />
+          <path d="M7.7 11.6h.01" />
+        </Icon>
+      );
+    case "house":
+      return (
+        <Icon {...props}>
+          <path d="m3 11 9-7.3 9 7.3M5.5 9v11h13V9M10 20v-5.5h4V20" />
+        </Icon>
+      );
+    case "mountain":
+      return (
+        <Icon {...props}>
+          <path d="M3 19 10.5 5l4.1 7.7 2.1-3.1L22 19H3ZM8.1 9.6l2.4 1.7 2.3-1.7" />
+        </Icon>
+      );
   }
 }

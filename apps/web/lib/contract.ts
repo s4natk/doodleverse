@@ -1,5 +1,9 @@
 // Must match ml/doodleverse/classes.py and ml/doodleverse/preprocess/validate.py. contract.test.ts reads both.
-export const LABELS = ["sun", "cloud", "tree", "flower", "car", "cat"] as const;
+export const LEGACY_LABELS = ["sun", "cloud", "tree", "flower", "car", "cat"] as const;
+export const LABELS = [
+  ...LEGACY_LABELS,
+  "star", "moon", "rainbow", "bush", "bus", "bicycle", "dog", "bird", "fish", "house", "mountain",
+] as const;
 export type Label = (typeof LABELS)[number];
 
 export const MAX_STROKES = 64;

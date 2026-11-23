@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { isLabel, LABELS, MAX_CANVAS, MAX_POINTS, MAX_STROKES } from "./contract";
+import { isLabel, LABELS, LEGACY_LABELS, MAX_CANVAS, MAX_POINTS, MAX_STROKES } from "./contract";
 
 function python(path: string): string {
   return readFileSync(new URL(`../../../ml/doodleverse/${path}`, import.meta.url), "utf8");
@@ -26,9 +26,16 @@ describe("contract with the Python side", () => {
     });
   });
 
-  it("accepts only the six labels", () => {
+  it("appends exactly the new categories without changing legacy indices", () => {
+    expect(LEGACY_LABELS).toEqual(["sun", "cloud", "tree", "flower", "car", "cat"]);
+    expect(LABELS.slice(LEGACY_LABELS.length)).toEqual([
+      "star", "moon", "rainbow", "bush", "bus", "bicycle", "dog", "bird", "fish", "house", "mountain",
+    ]);
+  });
+
+  it("accepts only supported labels", () => {
     expect(LABELS.every(isLabel)).toBe(true);
-    expect(isLabel("dog")).toBe(false);
+    expect(isLabel("rain")).toBe(false);
     expect(isLabel(3)).toBe(false);
   });
 });

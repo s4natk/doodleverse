@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { advance, createClock, MAX_FRAME, MAX_SPEED, MAX_STEPS, STEP } from "./clock";
-import { GROUND_Y, restPosition, restScale, SIZE, toWorld, toWorldPoint, WORLD_WIDTH, type Sketch } from "./layout";
+import { GROUND_Y, restPosition, restScale, ROAD_Y, SIZE, toWorld, toWorldPoint, WORLD_HEIGHT, WORLD_WIDTH, type Sketch } from "./layout";
 
 function frames(clock: ReturnType<typeof createClock>, count: number, ms: number): number {
   let steps = 0;
@@ -100,5 +100,23 @@ describe("placing a drawing in the world", () => {
     expect(restPosition("tree", [480, 640], drawing, 1)).toEqual([480, 640]);
     const [x] = restPosition("cloud", [WORLD_WIDTH + 50, 100], drawing, 1);
     expect(x).toBe(WORLD_WIDTH - 50 - 12);
+  });
+
+  it("keeps new objects in their sky, ground, road, and landscape bands", () => {
+    const drawing = { strokes: [], width: 90, height: 60 };
+    for (const label of ["star", "moon", "rainbow", "bird"] as const) {
+      const [, y] = restPosition(label, [480, WORLD_HEIGHT], drawing, 1);
+      expect(y + drawing.height / 2).toBeLessThan(GROUND_Y);
+    }
+    for (const label of ["bus", "bicycle"] as const) {
+      expect(restPosition(label, [480, 120], drawing, 1)).toEqual([480, ROAD_Y]);
+    }
+    for (const label of ["bush", "dog", "mountain"] as const) {
+      expect(restPosition(label, [480, 120], drawing, 1)).toEqual([480, GROUND_Y]);
+    }
+    const [, fishDepth] = restPosition("fish", [480, 120], drawing, 1);
+    expect(fishDepth - drawing.height / 2).toBeGreaterThan(GROUND_Y);
+    expect(fishDepth + drawing.height / 2).toBeLessThan(WORLD_HEIGHT);
+    expect(restPosition("house", [480, 235], drawing, 1)).toEqual([480, 235]);
   });
 });

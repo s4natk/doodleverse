@@ -1,3 +1,5 @@
+import type { Label } from "../contract";
+
 /**
  * Every number that shapes how things behave in the world. Distances are world units
  * (the world is 960 × 720), times are world seconds, rates are per world second.
@@ -19,6 +21,9 @@ export const CLOUD_DRIFT_MIN = 12;
 export const CLOUD_DRIFT_RANGE = 14;
 export const CLOUD_BOB = 4;
 export const CLOUD_BOB_SECONDS = 6;
+export const STAR_PERIOD_SECONDS = 3.6;
+export const BIRD_BOB = 9;
+export const FISH_BOB = 5;
 /** A tap this close to a cloud's drawing still counts as a tap on it. */
 export const TAP_SLOP = 16;
 
@@ -54,6 +59,21 @@ export const BLOOM_SWELL = 0.2;
 /** Cars drive between these speeds, fixed per car. */
 export const CAR_SPEED_MIN = 40;
 export const CAR_SPEED_RANGE = 30;
+
+/** Minimum speed and seeded spread for labels that use the shared road. */
+export const ROAD_SPEED: Partial<Record<Label, readonly [number, number]>> = {
+  car: [CAR_SPEED_MIN, CAR_SPEED_RANGE],
+  bus: [30, 18],
+  bicycle: [23, 14],
+};
+
+/** Minimum speed and seeded spread for labels that move without a physics body. */
+export const DRIFT_SPEED: Partial<Record<Label, readonly [number, number]>> = {
+  cloud: [12, 14],
+  moon: [3, 3],
+  bird: [38, 22],
+  fish: [23, 14],
+};
 /** Upward speed a car gets when it bumps into something. */
 export const CAR_HOP = 150;
 /** A car's nose tips up this much per unit of upward speed, at most CAR_MAX_TILT radians. */
@@ -61,6 +81,7 @@ export const CAR_TILT = 0.0008;
 export const CAR_MAX_TILT = 0.15;
 
 export const CAT_WALK_SPEED = 45;
+export const DOG_WALK_SPEED = 56;
 export const CAT_FLEE_SPEED = 140;
 /** A cat sits still for CAT_IDLE_MIN to CAT_IDLE_MIN + CAT_IDLE_RANGE seconds between walks. */
 export const CAT_IDLE_MIN = 1.5;
