@@ -17,8 +17,6 @@ export const SUN_GLOW_PULSE = 0.2;
 export const SUN_LIGHT = 0.85;
 export const LIGHT_EASE_SECONDS = 1.2;
 
-export const CLOUD_DRIFT_MIN = 12;
-export const CLOUD_DRIFT_RANGE = 14;
 export const CLOUD_BOB = 4;
 export const CLOUD_BOB_SECONDS = 6;
 export const STAR_PERIOD_SECONDS = 3.6;
@@ -104,7 +102,3 @@ export const TRUNK_FRACTION = 0.08;
 export const TRUNK_MIN = 8;
 /** How far ahead a walking cat looks for trees in its way. */
 export const CAT_LOOKAHEAD = 90;
-
-/** Gentle rocking, in radians, for things with no behavior of their own. */
-export const SWAY = 0.03;
-export const SWAY_SECONDS = 3;

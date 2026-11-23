@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Label } from "../contract";
 import { STEP } from "./clock";
-import { ROAD_Y, WORLD_WIDTH, type Sketch } from "./layout";
+import { EDGE, GROUND_Y, ROAD_Y, WORLD_HEIGHT, WORLD_WIDTH, type Sketch } from "./layout";
 import { mixColor } from "./palette";
 import {
   BLOOM_SWELL,
@@ -67,6 +67,95 @@ describe("spawning", () => {
     const first = spawn(createWorld(), sketch("cloud"));
     const again = spawn(createWorld(), sketch("cloud"));
     expect([again.rest, again.phase, again.drift]).toEqual([first.rest, first.phase, first.drift]);
+  });
+});
+
+describe("expanded world", () => {
+  it("twinkles and drifts without changing daylight, and keeps decoration still", () => {
+    const world = createWorld();
+    const star = spawn(world, sketch("star", 180, 100));
+    const moon = spawn(world, sketch("moon", 420, 140));
+    const rainbow = spawn(world, sketch("rainbow", 560, 180, 200));
+    const house = spawn(world, sketch("house", 380, 250, 175));
+    const mountain = spawn(world, sketch("mountain", 620, 300, 230));
+    run(world, SPAWN_SECONDS + STEP);
+    const before = [rainbow, house, mountain].map(pose);
+    const glow = pose(star).glow;
+    const moonX = pose(moon).x;
+    run(world, 1.2);
+    expect(pose(star).glow).not.toBeCloseTo(glow, 2);
+    expect(pose(star).x).toBe(star.rest.x);
+    expect(pose(moon).x).not.toBeCloseTo(moonX, 2);
+    expect(world.sunlight).toBe(0);
+    expect([rainbow, house, mountain].map(pose)).toEqual(before);
+    expect([pose(house).x, pose(house).y]).toEqual([467.5, 425]);
+    expect(pose(mountain).y).toBe(GROUND_Y);
+  });
+
+  it("grows a bush faster in the rain without moving it", () => {
+    const world = createWorld();
+    const cloud = spawn(world, sketch("cloud", 400, 140, 140));
+    cloud.drift = 0;
+    const wet = spawn(world, sketch("bush", 410, 500, 100));
+    const dry = spawn(world, sketch("bush", 160, 500, 100));
+    run(world, SPAWN_SECONDS + STEP);
+    expect(tapCloud(world, pose(cloud).x, pose(cloud).y)).toBe(cloud);
+    expect(tapCloud(world, pose(wet).x, pose(wet).y)).toBeNull();
+    run(world, 2);
+    expect(wet.growth).toBeGreaterThan(dry.growth);
+    expect(pose(wet).x).toBe(wet.rest.x);
+    expect(pose(wet).y).toBe(wet.rest.y);
+  });
+
+  it("puts buses and bicycles on the shared road, with moving physics bodies", () => {
+    const world = createWorld();
+    const bus = spawn(world, sketch("bus", 140, 500, 150));
+    const bicycle = spawn(world, sketch("bicycle", 620, 500, 95));
+    expect(world.traffic.cars.size).toBe(0);
+    run(world, SPAWN_SECONDS + 0.5);
+    for (const entity of [bus, bicycle]) {
+      expect(world.traffic.cars.has(entity.id)).toBe(true);
+      expect(pose(entity).x).not.toBeCloseTo(entity.rest.x, 1);
+      expect(pose(entity).y).toBeCloseTo(ROAD_Y, 0);
+    }
+    clearWorld(world);
+    expect(world.traffic.cars.size).toBe(0);
+  });
+
+  it("walks a dog along the ground and reacts to a passing bus", () => {
+    const world = createWorld();
+    const dog = spawn(world, sketch("dog", 430, 540, 110));
+    spawn(world, sketch("bus", 380, 510, 135));
+    run(world, SPAWN_SECONDS + 0.2);
+    expect(dog.walker?.mood).toBe("flee");
+    expect(dog.x).not.toBeCloseTo(dog.rest.x, 1);
+    expect(dog.y).toBeGreaterThanOrEqual(GROUND_Y);
+    expect(dog.y).toBeLessThan(WORLD_HEIGHT);
+  });
+
+  it.each(["bird", "fish"] as const)("bobs and turns a %s at the edge of its band", (label) => {
+    const world = createWorld();
+    const animal = spawn(world, sketch(label, 420, 270, 65));
+    const halfWidth = (animal.drawing.width * animal.rest.scale) / 2;
+    animal.x = WORLD_WIDTH - halfWidth - EDGE - 1;
+    animal.drift = 40;
+    animal.facing = 1;
+    animal.startFacing = 1;
+    run(world, SPAWN_SECONDS + 0.6);
+    const first = pose(animal);
+    expect(first.mirror).toBe(-1);
+    expect(animal.drift).toBeLessThan(0);
+    expect(first.x + halfWidth).toBeLessThan(WORLD_WIDTH);
+    run(world, 1);
+    const second = pose(animal);
+    expect(second.x).toBeLessThan(first.x);
+    expect(second.y).not.toBeCloseTo(first.y, 1);
+    if (label === "bird") {
+      expect(second.y).toBeLessThan(GROUND_Y);
+    } else {
+      expect(second.y).toBeGreaterThan(GROUND_Y);
+      expect(second.y).toBeLessThan(WORLD_HEIGHT);
+    }
   });
 });
 

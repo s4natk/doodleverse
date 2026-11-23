@@ -120,7 +120,7 @@ function nearestCar(body: Body, cars: Surroundings["cars"]): { x: number; y: num
   return nearest;
 }
 
-export function stepCat(cat: CatState, body: Body, around: Surroundings, dt: number): void {
+export function stepCat(cat: CatState, body: Body, around: Surroundings, dt: number, walkSpeed = CAT_WALK_SPEED): void {
   cat.calm = Math.max(0, cat.calm - dt);
   if (cat.hop >= 0) {
     cat.hop = cat.hop + dt > CAT_HOP_SECONDS ? -1 : cat.hop + dt;
@@ -143,7 +143,7 @@ export function stepCat(cat: CatState, body: Body, around: Surroundings, dt: num
     }
     return;
   }
-  const speed = cat.mood === "flee" ? CAT_FLEE_SPEED : CAT_WALK_SPEED;
+  const speed = cat.mood === "flee" ? CAT_FLEE_SPEED : walkSpeed;
   const { vx, vy } = steer(body, cat.target, speed, around.trees);
   body.x = clamp(body.x + vx * dt, MARGIN / 2, WORLD_WIDTH - MARGIN / 2);
   body.y = clamp(body.y + vy * dt, PATH_TOP, PATH_BOTTOM);

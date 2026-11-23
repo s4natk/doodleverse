@@ -2,21 +2,21 @@ import type { Label } from "../contract";
 import { addCar, carPose, createTraffic, removeCars, stepTraffic, type Traffic } from "./cars";
 import { createCat, hopHeight, stepCat, type CatState, type Surroundings } from "./cats";
 import { STEP } from "./clock";
-import { restPosition, restScale, toWorld, WORLD_WIDTH, type Drawing, type Sketch } from "./layout";
+import { clamp, EDGE, restPosition, restScale, toWorld, WORLD_WIDTH, type Drawing, type Sketch } from "./layout";
 import { unit } from "./random";
 import {
+  BIRD_BOB,
   BLOOM_LIGHT,
   BLOOM_SECONDS,
   BLOOM_SWELL,
   BLOOM_WATER,
   BUD,
-  CAR_SPEED_MIN,
-  CAR_SPEED_RANGE,
   CLOUD_BOB,
   CLOUD_BOB_SECONDS,
-  CLOUD_DRIFT_MIN,
-  CLOUD_DRIFT_RANGE,
+  DOG_WALK_SPEED,
+  DRIFT_SPEED,
   DRY_SECONDS,
+  FISH_BOB,
   FLOWER_GROW_SECONDS,
   FLOWER_SWAY,
   FLOWER_SWAY_SECONDS,
@@ -25,15 +25,15 @@ import {
   RAIN_MAX_GROWTH,
   RAIN_WATER,
   RAIN_WIDTH,
+  ROAD_SPEED,
   SAPLING,
   SPAWN_SECONDS,
+  STAR_PERIOD_SECONDS,
   SUN_GLOW,
   SUN_GLOW_PULSE,
   SUN_LIGHT,
   SUN_PERIOD_SECONDS,
   SUN_PULSE,
-  SWAY,
-  SWAY_SECONDS,
   TAP_SLOP,
   TREE_GROW_SECONDS,
   TRUNK_FRACTION,
@@ -55,18 +55,18 @@ export type Entity = {
   age: number;
   /** Offset into its cycles, so two suns do not pulse in step. */
   phase: number;
-  /** World units per second. Only clouds drift. */
+  /** Signed horizontal speed for entities moving outside the road. */
   drift: number;
-  /** Where things that move are now: clouds across the sky, cars and cats along the ground. */
+  /** Current world position of moving entities. */
   x: number;
   y: number;
   /** 1 heading right, -1 heading left. The drawing is mirrored once this differs from `startFacing`. */
   facing: number;
   startFacing: number;
-  /** Cars: cruising speed in world units per second. */
+  /** Road vehicles: cruising speed in world units per second. */
   speed: number;
   rotation: number;
-  /** Trees and flowers: 0 as a sapling or bud, 1 fully grown. Rain can take a tree past 1. */
+  /** Vegetation: 0 as a sapling or bud, 1 fully grown. Rain can grow trees and bushes past 1. */
   growth: number;
   /** Flowers: rain soaked in, 0 to 1. */
   water: number;
@@ -74,8 +74,8 @@ export type Entity = {
   bloom: number;
   /** Clouds: whether it is raining. */
   raining: boolean;
-  /** Cats: what it is up to. */
-  cat: CatState | null;
+  /** Ground animals use the same walking and avoidance states. */
+  walker: CatState | null;
 };
 
 export type Pose = {
@@ -85,7 +85,7 @@ export type Pose = {
   rotation: number;
   /** -1 when the drawing is shown mirrored. */
   mirror: number;
-  /** Sun glow strength, 0 to 1. */
+  /** Light glow strength, 0 to 1. */
   glow: number;
   /** Flowers: how open, 0 to 1. */
   bloom: number;
@@ -113,31 +113,34 @@ function lerp(from: number, to: number, t: number): number {
 }
 
 export function spawn(world: World, sketch: Sketch): Entity {
+  const { label } = sketch;
   const { drawing, at } = toWorld(sketch);
-  const scale = restScale(sketch.label, drawing);
-  const [x, y] = restPosition(sketch.label, at, drawing, scale);
+  const scale = restScale(label, drawing);
+  const [x, y] = restPosition(label, at, drawing, scale);
   const id = world.nextId;
   const direction = unit(id, 1) < 0.5 ? -1 : 1;
+  const road = ROAD_SPEED[label];
+  const drift = DRIFT_SPEED[label];
   const entity: Entity = {
     id,
-    label: sketch.label,
+    label,
     drawing,
     from: { x: at[0], y: at[1], scale: 1 },
     rest: { x, y, scale },
     age: 0,
     phase: unit(id, 2) * Math.PI * 2,
-    drift: sketch.label === "cloud" ? direction * (CLOUD_DRIFT_MIN + CLOUD_DRIFT_RANGE * unit(id, 3)) : 0,
+    drift: drift ? direction * (drift[0] + drift[1] * unit(id, 3)) : 0,
     x,
     y,
     facing: direction,
     startFacing: direction,
-    speed: sketch.label === "car" ? CAR_SPEED_MIN + CAR_SPEED_RANGE * unit(id, 5) : 0,
+    speed: road ? road[0] + road[1] * unit(id, 5) : 0,
     rotation: 0,
     growth: 0,
     water: 0,
     bloom: 0,
     raining: false,
-    cat: sketch.label === "cat" ? createCat(id) : null,
+    walker: label === "cat" || label === "dog" ? createCat(id) : null,
   };
   world.nextId += 1;
   world.entities.push(entity);
@@ -185,6 +188,20 @@ function wrap(entity: Entity, x: number): number {
   return x;
 }
 
+function moveAcrossWorld(entity: Entity, dt: number): void {
+  const x = entity.x + entity.drift * dt;
+  if (entity.label !== "bird" && entity.label !== "fish") {
+    entity.x = wrap(entity, x);
+    return;
+  }
+  const inset = (entity.drawing.width * entity.rest.scale) / 2 + EDGE;
+  entity.x = clamp(x, inset, WORLD_WIDTH - inset);
+  if (entity.x !== x) {
+    entity.drift = -entity.drift;
+    entity.facing = -entity.facing;
+  }
+}
+
 function approach(value: number, target: number, amount: number): number {
   return value < target ? Math.min(target, value + amount) : Math.max(target, value - amount);
 }
@@ -207,7 +224,7 @@ function rainedOn(world: World, x: number): boolean {
 
 function grow(world: World, entity: Entity, dt: number): void {
   const wet = rainedOn(world, entity.rest.x);
-  if (entity.label === "tree") {
+  if (entity.label === "tree" || entity.label === "bush") {
     if (wet) {
       entity.growth = Math.min(RAIN_MAX_GROWTH, entity.growth + (RAIN_GROWTH * dt) / TREE_GROW_SECONDS);
     } else if (entity.growth < 1) {
@@ -224,17 +241,17 @@ function grow(world: World, entity: Entity, dt: number): void {
   }
 }
 
-/** What a cat steers around and shies away from: tree trunks and settled cars. */
+/** What a ground animal steers around and shies away from. */
 function surroundings(world: World): Surroundings {
   const trees = world.entities
-    .filter((entity) => entity.label === "tree")
+    .filter((entity) => entity.label === "tree" || entity.label === "bush")
     .map((tree) => ({
       x: tree.rest.x,
       y: tree.rest.y,
       r: Math.max(TRUNK_MIN, tree.drawing.width * tree.rest.scale * TRUNK_FRACTION),
     }));
   const cars = world.entities
-    .filter((entity) => entity.label === "car" && world.traffic.cars.has(entity.id))
+    .filter((entity) => world.traffic.cars.has(entity.id))
     .map((car) => ({ x: car.x, y: car.y }));
   return { trees, cars };
 }
@@ -251,12 +268,12 @@ export function step(world: World, dt = STEP): void {
       continue;
     }
     if (entity.drift !== 0) {
-      entity.x = wrap(entity, entity.x + entity.drift * dt);
+      moveAcrossWorld(entity, dt);
     }
-    if (entity.label === "tree" || entity.label === "flower") {
+    if (entity.label === "tree" || entity.label === "flower" || entity.label === "bush") {
       grow(world, entity, dt);
     }
-    if (entity.label === "car" && !world.traffic.cars.has(entity.id)) {
+    if (entity.speed > 0 && !world.traffic.cars.has(entity.id)) {
       const { drawing, rest } = entity;
       addCar(world.traffic, entity.id, {
         x: rest.x,
@@ -266,9 +283,13 @@ export function step(world: World, dt = STEP): void {
         facing: entity.facing,
       });
     }
-    if (entity.cat) {
+    if (entity.walker) {
       around ??= surroundings(world);
-      stepCat(entity.cat, entity, around, dt);
+      stepCat(entity.walker, entity, around, dt, entity.label === "dog" ? DOG_WALK_SPEED : undefined);
+      if (entity.label === "dog") {
+        const half = (entity.drawing.width * entity.rest.scale) / 2;
+        entity.x = clamp(entity.x, half, WORLD_WIDTH - half);
+      }
     }
   }
   drive(world, dt);
@@ -307,7 +328,14 @@ function settledPose(entity: Entity, t: number): Pose {
       const bob = CLOUD_BOB * Math.sin((2 * Math.PI * t) / CLOUD_BOB_SECONDS + phase);
       return { ...base, x: entity.x, y: rest.y + bob };
     }
-    case "tree": {
+    case "star": {
+      const wave = Math.sin((2 * Math.PI * t) / STAR_PERIOD_SECONDS + phase);
+      return { ...base, scale: rest.scale * (1 + 0.04 * wave), glow: 0.38 + 0.2 * wave };
+    }
+    case "moon":
+      return { ...base, x: entity.x, glow: 0.28 };
+    case "tree":
+    case "bush": {
       const { growth } = entity;
       const size = growth <= 1 ? SAPLING + (1 - SAPLING) * easeOutCubic(growth) : growth;
       return { ...base, scale: rest.scale * size };
@@ -319,15 +347,26 @@ function settledPose(entity: Entity, t: number): Pose {
       return { ...base, scale: rest.scale * size * swell, rotation, bloom: entity.bloom };
     }
     case "car":
+    case "bus":
+    case "bicycle":
       return { ...base, x: entity.x, y: entity.y, rotation: entity.rotation };
-    case "cat": {
-      const cat = entity.cat!;
-      const moving = cat.mood === "idle" ? 0 : 1;
+    case "cat":
+    case "dog": {
+      const walker = entity.walker!;
+      const moving = walker.mood === "idle" ? 0 : 1;
       const rotation = 0.05 * moving * Math.sin(t * 9 + phase);
-      return { ...base, x: entity.x, y: entity.y - hopHeight(cat), rotation };
+      return { ...base, x: entity.x, y: entity.y - hopHeight(walker), rotation };
     }
-    default:
-      return { ...base, rotation: SWAY * Math.sin((2 * Math.PI * t) / SWAY_SECONDS + phase) };
+    case "bird":
+    case "fish": {
+      const bird = entity.label === "bird";
+      const motion = Math.sin(t * (bird ? 3.2 : 4.6) + phase);
+      return { ...base, x: entity.x, y: rest.y + (bird ? BIRD_BOB : FISH_BOB) * motion, rotation: 0.05 * motion };
+    }
+    case "rainbow":
+    case "house":
+    case "mountain":
+      return base;
   }
 }
 

@@ -23,8 +23,8 @@ function run(world: World, seconds: number, each?: () => void): void {
   }
 }
 
-function settledCat(world: World, x: number, y = 640): Entity & { cat: CatState } {
-  const cat = spawn(world, sketch("cat", x - 40, y, 80)) as Entity & { cat: CatState };
+function settledCat(world: World, x: number, y = 640): Entity & { walker: CatState } {
+  const cat = spawn(world, sketch("cat", x - 40, y, 80)) as Entity & { walker: CatState };
   run(world, SPAWN_SECONDS + STEP);
   return cat;
 }
@@ -37,12 +37,12 @@ describe("cat", () => {
     let lowest = Infinity;
     let highest = -Infinity;
     run(world, 30, () => {
-      moods.add(cat.cat.mood);
+      moods.add(cat.walker.mood);
       lowest = Math.min(lowest, cat.y);
       highest = Math.max(highest, cat.y);
     });
     expect(moods).toEqual(new Set(["idle", "walk"]));
-    expect(cat.cat.walks).toBeGreaterThanOrEqual(2);
+    expect(cat.walker.walks).toBeGreaterThanOrEqual(2);
     expect(lowest).toBeGreaterThanOrEqual(PATH_TOP);
     expect(highest).toBeLessThanOrEqual(PATH_BOTTOM);
   });
@@ -51,11 +51,11 @@ describe("cat", () => {
     const world = createWorld();
     spawn(world, sketch("tree", 400, 640, 200));
     const cat = settledCat(world, 100);
-    Object.assign(cat.cat, { mood: "walk", timer: 60, target: { x: 800, y: 640 } });
+    Object.assign(cat.walker, { mood: "walk", timer: 60, target: { x: 800, y: 640 } });
     let closest = Infinity;
     let reached = false;
     run(world, 20, () => {
-      if (cat.cat.walks === 0) {
+      if (cat.walker.walks === 0) {
         closest = Math.min(closest, Math.hypot(cat.x - 500, cat.y - 640));
         reached ||= Math.hypot(cat.x - 800, cat.y - 640) < 10;
       }
@@ -75,7 +75,7 @@ describe("cat", () => {
     let fled = false;
     run(world, 3, () => {
       hopped = Math.max(hopped, cat.y - pose(cat).y);
-      fled ||= cat.cat.mood === "flee";
+      fled ||= cat.walker.mood === "flee";
     });
     expect(fled).toBe(true);
     expect(hopped).toBeGreaterThan(10);
@@ -89,7 +89,7 @@ describe("cat", () => {
     const car = spawn(world, sketch("car", 60, 650, 120));
     let startled = false;
     run(world, 1.5, () => {
-      startled ||= cat.cat.mood === "flee" || cat.cat.hop >= 0;
+      startled ||= cat.walker.mood === "flee" || cat.walker.hop >= 0;
     });
     expect(Math.abs(cat.x - car.x)).toBeGreaterThan(CAT_REACT_DISTANCE);
     expect(startled).toBe(false);
