@@ -1,6 +1,6 @@
 import pytest
 
-from doodleverse.classes import LABELS
+from doodleverse.classes import LEGACY_LABELS
 from doodleverse.training.model_card import model_card, top_confusions
 
 
@@ -12,10 +12,11 @@ def inputs():
     matrix[0][5] = 1
     per_class = [
         {"label": label, "precision": 0.9, "recall": 0.9 - 0.01 * index, "f1": 0.9, "support": 100}
-        for index, label in enumerate(LABELS)
+        for index, label in enumerate(LEGACY_LABELS)
     ]
     sidecar = {
         "variant": "gap",
+        "labels": list(LEGACY_LABELS),
         "sha256": "1ce366c1a170" + "0" * 52,
         "file_bytes": 433944,
         "filters": [32, 64, 128],
