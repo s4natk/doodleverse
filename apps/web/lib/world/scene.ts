@@ -7,12 +7,16 @@ import {
   CLOUD_OUTLINE,
   DAY,
   DUSK,
+  FISH_RIPPLES,
   FLOWER_CLOSED,
   FLOWER_OPEN,
   INK,
   mixColor,
+  MOON_GLOW_TINT,
   RAIN,
+  RAINBOW_BANDS,
   SHADE_AT_DUSK,
+  STAR_GLOW_TINT,
   STROKE,
   SUN_GLOW_TINT,
 } from "./palette";
@@ -112,8 +116,9 @@ function glowTexture(): Texture {
   return Texture.from(canvas);
 }
 
-function trace(graphics: Graphics, drawing: Drawing, color: number, extraWidth = 0): void {
-  for (const stroke of drawing.strokes) {
+function trace(graphics: Graphics, drawing: Drawing, colors: number | readonly [number, ...number[]], extraWidth = 0): void {
+  for (const [index, stroke] of drawing.strokes.entries()) {
+    const color = typeof colors === "number" ? colors : colors[index % colors.length];
     const width = stroke.width + extraWidth;
     const [first, ...rest] = stroke.points;
     if (rest.length === 0) {
@@ -145,6 +150,9 @@ function buildView(entity: Entity, glow: Texture): View {
   let sprite: Sprite | null = null;
   if (entity.label === "sun") {
     sprite = halo(glow, Math.max(drawing.width, drawing.height) * GLOW_SIZE, SUN_GLOW_TINT);
+  } else if (entity.label === "star" || entity.label === "moon") {
+    const tint = entity.label === "star" ? STAR_GLOW_TINT : MOON_GLOW_TINT;
+    sprite = halo(glow, Math.max(drawing.width, drawing.height) * 1.8, tint);
   } else if (entity.label === "flower") {
     // A flower's drawing hangs from its base, so its head is near the top.
     sprite = halo(glow, drawing.width * 1.6, BLOOM_GLOW, -drawing.height * 0.78);
@@ -157,14 +165,37 @@ function buildView(entity: Entity, glow: Texture): View {
   if (entity.label === "cloud") {
     trace(body, drawing, CLOUD_OUTLINE, 6);
   }
+  if (entity.label === "fish" && drawing.width > 0) {
+    const length = drawing.width / 2;
+    body.moveTo(-length, 0).lineTo(-length * 0.55, 0).moveTo(length * 0.25, 0).lineTo(length, 0)
+      .stroke({ color: FISH_RIPPLES, width: drawing.width / 24, alpha: 0.55, cap: "round" });
+  }
   // Flowers are traced in white and tinted, so the color can open up with the bloom.
-  trace(body, drawing, entity.label === "flower" ? 0xffffff : STROKE[entity.label]);
+  const stroke = entity.label === "rainbow" ? RAINBOW_BANDS : STROKE[entity.label];
+  trace(body, drawing, entity.label === "flower" ? 0xffffff : stroke);
   root.addChild(body);
   return { root, glow: sprite };
 }
 
 function bodyColor(entity: Entity, bloom: number): number {
   return entity.label === "flower" ? mixColor(FLOWER_CLOSED, FLOWER_OPEN, bloom) : 0xffffff;
+}
+
+function depth(entity: Entity): number {
+  switch (entity.label) {
+    case "mountain":
+      return -2;
+    case "rainbow":
+    case "star":
+    case "moon":
+      return -1.5;
+    case "cloud":
+      return 0;
+    case "bird":
+      return 1;
+    default:
+      return entity.y;
+  }
 }
 
 const DROP_SPACING = 9;
@@ -245,9 +276,9 @@ export async function createScene(host: HTMLElement): Promise<Scene> {
       view.root.position.set(now.x, now.y);
       view.root.scale.set(now.scale * now.mirror, now.scale);
       view.root.rotation = now.rotation;
-      if (entity.label === "cat") {
-        // Cats walk in depth too: nearer the bottom draws in front.
-        view.root.zIndex = entity.y;
+      if (entity.walker) {
+        // Ground animals can walk nearer the front of the world.
+        view.root.zIndex = depth(entity);
       }
       view.root.tint = mixColor(INK, bodyColor(entity, now.bloom), now.settled);
       if (view.glow) {
@@ -303,7 +334,7 @@ export async function createScene(host: HTMLElement): Promise<Scene> {
       if (entity.label === "sun") {
         suns.addChild(view.root);
       } else {
-        view.root.zIndex = entity.label === "cloud" ? 0 : entity.rest.y;
+        view.root.zIndex = depth(entity);
         shaded.addChild(view.root);
       }
       views.set(entity.id, view);
