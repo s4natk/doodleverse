@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { LABELS } from "./contract";
 import { DEFAULT_API_URL, httpRecognizer, pickRecognizer, RecognizeError, toRequest } from "./inference";
 import { mockPrediction, mockRecognizer } from "./mockRecognizer";
 import type { Stroke } from "./sketch";
@@ -47,7 +48,7 @@ describe("httpRecognizer", () => {
     const fetchImpl = respond(200, ANSWER);
     const prediction = await httpRecognizer("http://api.test/", fetchImpl)(REQUEST);
     expect(fetchImpl).toHaveBeenCalledWith(
-      "http://api.test/predict",
+      `http://api.test/predict?label_contract=${LABELS.length}`,
       expect.objectContaining({ method: "POST", body: JSON.stringify(REQUEST) }),
     );
     expect(prediction).toEqual({
@@ -71,9 +72,24 @@ describe("httpRecognizer", () => {
     expect([error.code, error.status]).toEqual(["http_502", 502]);
   });
 
-  it("refuses an answer with a label outside the six", async () => {
-    const error = await failure(httpRecognizer("http://api.test", respond(200, { ...ANSWER, label: "dog" }))(REQUEST));
+  it("accepts an expanded answer and new labels in its guesses", async () => {
+    const top3 = [{ label: "dog", score: 0.55 }, { label: "cat", score: 0.40 }, { label: "bird", score: 0.05 }];
+    const response = { ...ANSWER, label: "dog", score: 0.55, uncertain: true, top3 };
+    const prediction = await httpRecognizer("http://api.test", respond(200, response))(REQUEST);
+    expect(prediction).toMatchObject({ label: "dog", uncertain: true, top3 });
+  });
+
+  it("refuses an answer with an unsupported label or mismatched first guess", async () => {
+    const error = await failure(httpRecognizer("http://api.test", respond(200, { ...ANSWER, label: "rain" }))(REQUEST));
     expect(error.code).toBe("bad_response");
+    const inconsistent = await failure(httpRecognizer("http://api.test", respond(200, { ...ANSWER, label: "dog" }))(REQUEST));
+    expect(inconsistent.code).toBe("bad_response");
+  });
+
+  it("preserves a deployment contract error so the page can show the reload message", async () => {
+    const body = { error: { code: "incompatible_model", message: "Reload and try again." } };
+    const error = await failure(httpRecognizer("http://api.test", respond(409, body))(REQUEST));
+    expect([error.code, error.message, error.status]).toEqual(["incompatible_model", body.error.message, 409]);
   });
 
   it("reports an unreachable service", async () => {
@@ -113,7 +129,7 @@ describe("pickRecognizer", () => {
     const fetchImpl = respond(200, ANSWER);
     vi.stubGlobal("fetch", fetchImpl);
     await pickRecognizer({ nodeEnv: "production" }).recognize(REQUEST);
-    expect(fetchImpl).toHaveBeenCalledWith(`${DEFAULT_API_URL}/predict`, expect.anything());
+    expect(fetchImpl).toHaveBeenCalledWith(`${DEFAULT_API_URL}/predict?label_contract=${LABELS.length}`, expect.anything());
     vi.unstubAllGlobals();
   });
 });

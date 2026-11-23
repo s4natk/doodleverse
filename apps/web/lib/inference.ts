@@ -1,4 +1,4 @@
-import { isLabel, type Label } from "./contract";
+import { isLabel, LABELS, type Label } from "./contract";
 import { mockRecognizer } from "./mockRecognizer";
 import type { Stroke } from "./sketch";
 
@@ -49,6 +49,10 @@ function badResponse(): RecognizeError {
   return new RecognizeError("bad_response", "The recognizer sent an answer this page does not understand.");
 }
 
+function isScore(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= 1;
+}
+
 export function parsePrediction(body: unknown): Prediction {
   if (typeof body !== "object" || body === null) {
     throw badResponse();
@@ -56,21 +60,24 @@ export function parsePrediction(body: unknown): Prediction {
   const value = body as Record<string, unknown>;
   if (
     !isLabel(value.label) ||
-    typeof value.score !== "number" ||
+    !isScore(value.score) ||
     typeof value.uncertain !== "boolean" ||
     typeof value.model_version !== "string" ||
     !Array.isArray(value.top3) ||
-    value.top3.length === 0
+    value.top3.length !== 3
   ) {
     throw badResponse();
   }
   const top3 = value.top3.map((guess: unknown): Guess => {
     const item = guess as Record<string, unknown> | null;
-    if (!item || !isLabel(item.label) || typeof item.score !== "number") {
+    if (!item || !isLabel(item.label) || !isScore(item.score)) {
       throw badResponse();
     }
     return { label: item.label, score: item.score };
   });
+  if (top3[0].label !== value.label || top3[0].score !== value.score || new Set(top3.map(({ label }) => label)).size !== 3) {
+    throw badResponse();
+  }
   return {
     label: value.label,
     score: value.score,
@@ -82,7 +89,7 @@ export function parsePrediction(body: unknown): Prediction {
 }
 
 export function httpRecognizer(baseUrl: string, fetchImpl: typeof fetch = fetch, timeoutMs = TIMEOUT_MS): Recognizer {
-  const endpoint = `${baseUrl.replace(/\/+$/, "")}/predict`;
+  const endpoint = `${baseUrl.replace(/\/+$/, "")}/predict?label_contract=${LABELS.length}`;
   return async (request, signal) => {
     const controller = new AbortController();
     let timedOut = false;

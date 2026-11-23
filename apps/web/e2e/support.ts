@@ -1,11 +1,12 @@
 import { expect, type Page, type Route } from "@playwright/test";
 
+import { LABELS } from "../lib/contract";
 import { WORLD_HEIGHT, WORLD_WIDTH } from "../lib/world/layout";
 
 export type Point = [number, number];
 export type Stroke = Point[];
 
-export const API = "http://api.test/predict";
+export const API = `http://api.test/predict?label_contract=${LABELS.length}`;
 
 type Guess = { label: string; score: number };
 
