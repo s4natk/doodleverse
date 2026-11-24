@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from doodleverse.classes import LABELS
+from doodleverse.classes import LABELS, LEGACY_LABELS
 from doodleverse.preprocess.strokes import strokes_to_model_input
 from doodleverse.preprocess.validate import MAX_CANVAS, MAX_POINTS, MAX_STROKES
 from doodleverse_api.main import create_app
@@ -52,7 +52,8 @@ def test_health_names_the_loaded_model(client, predictor):
 
 def test_model_info_comes_from_the_sidecar(client, predictor):
     info = client.get("/model/info").json()
-    assert info["labels"] == list(LABELS)
+    assert info["labels"] == list(LEGACY_LABELS)
+    assert info["label_contract"] == len(LEGACY_LABELS)
     assert info["gate"] == {"min_score": 0.0, "min_margin": 0.7, "target": 0.99}
     assert info["rasterizer"] == predictor.sidecar["rasterizer"]
     assert info["sha256"] == predictor.sidecar["sha256"]
@@ -64,7 +65,7 @@ def test_predict_returns_label_score_top_three_version_and_flag(client, predicto
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {"label", "score", "top3", "uncertain", "model_version", "latency_ms"}
-    assert body["label"] in LABELS
+    assert body["label"] in LEGACY_LABELS
     assert body["label"] == body["top3"][0]["label"]
     assert body["score"] == body["top3"][0]["score"]
     scores = [guess["score"] for guess in body["top3"]]
@@ -82,8 +83,8 @@ def test_predict_matches_the_rasterizer_and_model_called_directly(client, predic
     probs = predictor.probabilities(expected_input)
     body = client.post("/predict", json=SKETCH).json()
     for guess in body["top3"]:
-        assert guess["score"] == pytest.approx(float(probs[LABELS.index(guess["label"])]), abs=1e-6)
-    assert body["label"] == LABELS[int(np.argmax(probs))]
+        assert guess["score"] == pytest.approx(float(probs[LEGACY_LABELS.index(guess["label"])]), abs=1e-6)
+    assert body["label"] == LEGACY_LABELS[int(np.argmax(probs))]
 
 
 def test_gate_from_the_sidecar_flags_close_calls(predictor, monkeypatch):
@@ -227,6 +228,42 @@ def test_a_sidecar_that_disagrees_with_the_code_stops_startup(tmp_path, model_di
     with pytest.raises(ModelContractError, match="labels"):
         with TestClient(create_app(Settings(model_dir=broken))):
             pass
+
+
+def test_an_expanded_model_requires_a_compatible_client(expanded_model_dir, monkeypatch):
+    predictor = Predictor(expanded_model_dir)
+    probabilities = np.full(len(LABELS), 0.001)
+    probabilities[LABELS.index("mountain")] = 0.984
+    monkeypatch.setattr(predictor, "probabilities", lambda _: probabilities)
+    with TestClient(create_app(Settings(model_dir=expanded_model_dir), load=lambda _: predictor)) as client:
+        info = client.get("/model/info").json()
+        assert info["labels"] == list(LABELS)
+        assert info["label_contract"] == len(LABELS)
+        legacy = client.post("/predict", json=SKETCH)
+        assert legacy.status_code == 409 and legacy.json()["error"]["code"] == "incompatible_model"
+        assert client.post("/predict?label_contract=6", json=SKETCH).status_code == 409
+        expanded = client.post(f"/predict?label_contract={len(LABELS)}", json=SKETCH)
+        assert expanded.status_code == 200
+        assert expanded.json()["label"] == "mountain"
+        assert expanded.json()["uncertain"] is False
+
+
+def test_model_output_width_must_match_the_sidecar(tmp_path, model_dir):
+    (tmp_path / "model.keras").write_bytes((model_dir / "model.keras").read_bytes())
+    sidecar = json.loads((model_dir / "sidecar.json").read_text(encoding="utf-8"))
+    sidecar["labels"] = list(LABELS)
+    (tmp_path / "sidecar.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    with pytest.raises(ModelContractError, match="returned shape"):
+        Predictor(tmp_path)
+
+
+def test_model_input_metadata_must_match_preprocessing(tmp_path, model_dir):
+    (tmp_path / "model.keras").write_bytes((model_dir / "model.keras").read_bytes())
+    sidecar = json.loads((model_dir / "sidecar.json").read_text(encoding="utf-8"))
+    sidecar["input"]["channels"] = 3
+    (tmp_path / "sidecar.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    with pytest.raises(ModelContractError, match="input"):
+        Predictor(tmp_path)
 
 
 @pytest.mark.skipif(not (REAL_MODEL / "sidecar.json").exists(), reason="no exported model in artifacts/model")
