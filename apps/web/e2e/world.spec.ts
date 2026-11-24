@@ -1,6 +1,29 @@
 import { expect, test } from "@playwright/test";
 
+import { LABELS } from "../lib/contract";
 import { answer, confirm, serve, shapes, tapWorld, worldStats } from "./support";
+
+test("new categories render their drawings and share the existing world", async ({ page }) => {
+  test.setTimeout(75_000);
+  const added = LABELS.slice(LABELS.indexOf("star"));
+  await serve(page, (_body, index) => ({ body: answer(added[index] ?? "star") }));
+  await page.goto("/draw");
+  const idle = await worldStats(page);
+
+  for (const [index, label] of added.entries()) {
+    await confirm(page, label, shapes.line(55 + (index % 4) * 75, 100 + index * 18));
+  }
+
+  await expect(page.getByText(`${added.length} things in the world`)).toBeVisible();
+  await expect.poll(async () => (await worldStats(page)).views).toBe(added.length);
+  await expect.poll(async () => (await worldStats(page)).bodies).toBe(idle.bodies + 2);
+  expect((await worldStats(page)).displayObjects).toBeGreaterThan(idle.displayObjects + 2 * added.length);
+  await expect(page.getByRole("img", { name: "World" }).locator("canvas")).toBeVisible();
+
+  await page.getByRole("button", { name: "Clear world" }).click();
+  await expect.poll(async () => (await worldStats(page)).displayObjects).toBe(idle.displayObjects);
+  expect((await worldStats(page)).bodies).toBe(idle.bodies);
+});
 
 test("tapping a settled cloud starts rain, and reset puts the walkthrough back", async ({ page }) => {
   await serve(page, (_body, index) => ({ body: answer(["sun", "cloud"][index] ?? "tree") }));
