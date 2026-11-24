@@ -23,6 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from bench.machine import RESULTS_DIR, ROOT, git_state, machine, versions, write_results
+from doodleverse.classes import LABELS
 
 COMPOSE = ROOT / "infra" / "docker-compose.yml"
 SERVICE = "inference"
@@ -212,7 +213,7 @@ def warm_latency(url: str, warmup: int, requests: int) -> dict:
         for index in range(warmup + requests):
             payload = payloads[index % len(payloads)]
             started = time.perf_counter()
-            response = client.post("/predict", content=payload)
+            response = client.post("/predict", params={"label_contract": len(LABELS)}, content=payload)
             elapsed_ms = (time.perf_counter() - started) * 1000
             response.raise_for_status()
             if index >= warmup:
