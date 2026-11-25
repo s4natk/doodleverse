@@ -11,7 +11,10 @@ services:
       DOODLEVERSE_MODEL_DIR: /models/doodleverse
       DOODLEVERSE_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
     volumes:
-      - ../artifacts/model:/models/doodleverse:ro
+      - type: bind
+        source: ${DOODLEVERSE_COMPOSE_MODEL_DIR:-../artifacts/model}
+        target: /models/doodleverse
+        read_only: true
     read_only: true
     tmpfs:
       - /tmp
