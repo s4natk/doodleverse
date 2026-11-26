@@ -1,9 +1,9 @@
 # Inference API
 
-`services/inference` serves the frozen CNN in `artifacts/model`: `model.keras` plus `sidecar.json`, written by `python -m doodleverse.training.export`.
+`services/inference` loads a frozen `model.keras` and `sidecar.json`. The original export sits in `artifacts/model`. The 17-category export goes to `artifacts/v2/model`.
 
 ```bash
-uvicorn doodleverse_api.main:app --port 8000
+DOODLEVERSE_MODEL_DIR=artifacts/v2/model uvicorn doodleverse_api.main:app --port 8000
 ```
 
 ## Endpoints
@@ -14,9 +14,9 @@ uvicorn doodleverse_api.main:app --port 8000
 {"status": "ok", "model_version": "gap-1ce366c1a170"}
 ```
 
-`GET /model/info` returns the sidecar: labels in softmax order, the input contract, rasterizer settings, gate thresholds, parameter count, file size and SHA-256, validation and test metrics, and the git commit the export came from.
+`GET /model/info` returns the labels in softmax order, their count in `label_contract`, the input contract, rasterizer settings, gate thresholds, parameter count, file size and SHA-256, validation and test metrics, and the source commit. The original deployed API includes `labels`.
 
-`POST /predict`
+`POST /predict?label_contract=17` uses the current client contract. The six-category API accepts the same request, and legacy clients can continue to call `POST /predict` when a six-category model is loaded. The expanded model requires explicit client support, so it returns a structured `409` to stale clients.
 
 ```json
 {
@@ -50,6 +50,7 @@ Every error is `{"error": {"code": ..., "message": ..., "details": [...]}}`. Det
 
 | status | code | when |
 | --- | --- | --- |
+| 409 | `incompatible_model` | the expanded model is running and the client did not declare its label contract |
 | 422 | `invalid_json` | the body is not JSON |
 | 422 | `invalid_request` | not an object, or a field the schema does not have |
 | 422 | `invalid_canvas` | width or height missing, not an integer, or outside 1–8192 |
@@ -80,7 +81,7 @@ The 422 limits are the ones `doodleverse.preprocess.validate` enforces, so the s
 
 ## Behavior
 
-The model loads once, in the lifespan hook. The service refuses to start when the sidecar disagrees with the code: label order, 28×28 `ink_high` input, raster size, or the model file's SHA-256.
+The model loads once in the lifespan hook. It accepts the exact six or 17 ordered labels. The service verifies the 28×28 `ink_high` input, raster size, SHA-256 and model version, then checks the output width during warm-up.
 
 Strokes are rasterized with the sidecar's stroke width and pad, then run through a traced `tf.function` with a fixed input signature. Eager Keras calls spend most of their time in per-call overhead at batch size 1.
 
@@ -92,4 +93,4 @@ Each prediction logs one line: label, score, the uncertain flag, stroke and poin
 
 `docker image ls` reported 2.39 GB for the image, against 4.58 GB when it installed every dependency, the full `tensorflow` wheel, and `libgl1`, which headless OpenCV does not need. Adding boto3, for copying the model from S3, took it to 2.44 GB; the current size is in [benchmark-results.md](benchmark-results.md).
 
-Compose mounts `artifacts/model` read-only at `/models/doodleverse`, keeps the container filesystem read-only apart from a `/tmp` tmpfs, and health-checks `GET /health`. The web service starts once that check passes.
+Compose mounts `artifacts/model` read-only by default. Set `DOODLEVERSE_COMPOSE_MODEL_DIR=../artifacts/v2/model` to mount the expanded export. It health-checks `GET /health` before starting the web service.
