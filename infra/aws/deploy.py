@@ -92,22 +92,35 @@ def deploy_stack(name: str, template: str, **parameters: str) -> dict:
 
 
 def upload_model(bucket: str, model_dir: Path) -> str:
-    """Put sidecar.json and the model under models/<variant>-<sha12>, once. Versioning keeps every overwrite."""
+    """Publish a release under models/<variant>-<sha12>, reusing only byte-identical objects."""
 
     sidecar = json.loads((model_dir / "sidecar.json").read_text(encoding="utf-8"))
     prefix = f"models/{sidecar['variant']}-{sidecar['sha256'][:12]}"
-    for name in ("sidecar.json", sidecar["model_file"]):
+    for name in (sidecar["model_file"], "sidecar.json"):
         key = f"{prefix}/{name}"
+        artifact = model_dir / name
         head = run("aws", "s3api", "head-object", "--bucket", bucket, "--key", key, "--output", "json", check=False)
-        if head.returncode == 0 and json.loads(head.stdout)["Metadata"].get("model-sha256") == sidecar["sha256"]:
+        if head.returncode == 0:
+            with tempfile.TemporaryDirectory() as directory:
+                existing = Path(directory) / name
+                aws("s3api", "get-object", "--bucket", bucket, "--key", key, str(existing))
+                if file_sha256(existing) != file_sha256(artifact):
+                    raise RuntimeError(f"s3://{bucket}/{key} differs from the local release. Use a new model version.")
             print(f"s3://{bucket}/{key}: already there", flush=True)
             continue
+        if "(404)" not in head.stderr and "(NotFound)" not in head.stderr:
+            raise RuntimeError(f"Cannot check s3://{bucket}/{key}: {head.stderr.strip()}")
         put = aws_json(
-            "s3api", "put-object", "--bucket", bucket, "--key", key, "--body", str(model_dir / name),
-            "--metadata", f"model-sha256={sidecar['sha256']}",
+            "s3api", "put-object", "--bucket", bucket, "--key", key, "--body", str(artifact),
+            "--if-none-match", "*", "--metadata", f"model-sha256={sidecar['sha256']}",
         )
         print(f"s3://{bucket}/{key}: uploaded, version {put['VersionId']}", flush=True)
     return f"s3://{bucket}/{prefix}"
+
+
+def file_sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def local_model_version(model_dir: Path) -> str:
@@ -117,8 +130,7 @@ def local_model_version(model_dir: Path) -> str:
     if Path(name).name != name or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", variant):
         raise ValueError("The model file name or variant cannot be used in a release prefix.")
     model = model_dir / name
-    with model.open("rb") as handle:
-        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    digest = file_sha256(model)
     if digest != expected_digest or model.stat().st_size != sidecar["file_bytes"]:
         raise ValueError(f"{model} differs from its sidecar's size or SHA-256.")
     version = f"{variant}-{digest[:12]}"

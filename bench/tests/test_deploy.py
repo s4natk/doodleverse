@@ -3,6 +3,8 @@ import io
 import json
 import runpy
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -56,3 +58,35 @@ def test_deployment_waits_for_the_new_model_even_when_the_old_one_is_healthy(mon
     monkeypatch.setattr("time.sleep", lambda _: None)
     assert wait("api.example", timeout_s=1, expected_version="gap-current") == "https://api.example"
     assert seen == ["gap-old", "gap-current"]
+
+
+def test_new_release_uploads_the_model_before_the_sidecar_without_overwriting(release, monkeypatch):
+    directory, version = release
+    upload = runpy.run_path(str(ROOT / "infra/aws/deploy.py"))["upload_model"]
+    keys = []
+
+    def put(*args):
+        keys.append(args[args.index("--key") + 1])
+        assert args[args.index("--if-none-match") + 1] == "*"
+        return {"VersionId": "new"}
+
+    monkeypatch.setitem(upload.__globals__, "run", lambda *_, **kw: SimpleNamespace(returncode=255, stderr="(404)"))
+    monkeypatch.setitem(upload.__globals__, "aws_json", put)
+    assert upload("bucket", directory) == f"s3://bucket/models/{version}"
+    assert keys == [f"models/{version}/model.keras", f"models/{version}/sidecar.json"]
+
+
+def test_upload_requires_the_existing_sidecar_to_match_even_when_weights_match(release, monkeypatch):
+    directory, _ = release
+    upload = runpy.run_path(str(ROOT / "infra/aws/deploy.py"))["upload_model"]
+
+    def get_existing(*args):
+        key, output = args[-2:]
+        stored = (directory / "model.keras").read_bytes() if key.endswith("model.keras") else b"stale calibration"
+        Path(output).write_bytes(stored)
+
+    monkeypatch.setitem(upload.__globals__, "run", lambda *_, **kw: SimpleNamespace(returncode=0))
+    monkeypatch.setitem(upload.__globals__, "aws", get_existing)
+    monkeypatch.setitem(upload.__globals__, "aws_json", lambda *_: pytest.fail("The release is immutable"))
+    with pytest.raises(RuntimeError, match="sidecar.json differs"):
+        upload("bucket", directory)
