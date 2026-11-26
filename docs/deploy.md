@@ -57,8 +57,30 @@ vercel deploy --prod
 ## Roll back
 
 - API: rerun the service stack with an earlier image tag, from ECR or `git log`.
-- Model: a new model gets its own prefix, and the old prefix stays. An overwritten object keeps its earlier versions.
+- Model: a new release gets its own prefix. The upload command reuses a prefix only when both the model and its sidecar match the stored bytes.
 - Web: `vercel rollback`, or promote an earlier deployment in the dashboard.
+
+## Stage the 17-category release
+
+The production API and frontend currently run the six-category release. To validate the expanded local export and derive its new immutable model prefix, run this command from the repository root. It reads only the local model and sidecar.
+
+```bash
+python infra/aws/deploy.py --plan --model-dir artifacts/v2/model
+```
+
+Before an authorized rollout, save the current service stack's `ImageUri`, `ModelUri`, `CorsOrigins`, `Cpu`, and `Memory` and the previous Vercel deployment ID. Verify that the old ECR image and `models/gap-1ce366c1a170/` are still available for rollback. The expanded export uses its own `models/<variant>-<sha12>/` prefix.
+
+1. Deploy the updated Vercel frontend first, keeping the same `NEXT_PUBLIC_API_URL`. It accepts the current six-category API and declares `label_contract=17` on prediction requests. Verify the existing categories and uncertainty before switching the model.
+2. Deploy the expanded API and model together with the existing deploy script and the current CORS origins. The deployment waits for `/health` to report the version derived from the new model's SHA-256.
+
+   ```bash
+   python infra/aws/deploy.py --model-dir artifacts/v2/model \
+     --cors-origin https://doodleverse-alpha.vercel.app \
+     --cors-origin https://doodleverse-sanats-projects-f399757a.vercel.app
+   ```
+
+3. Verify `/model/info` returns the intended version and exact 17-label order. Test `/predict?label_contract=17`, the correction UI, and new world placements. An older cached frontend receives `409 incompatible_model` with a reload message against the expanded model.
+4. To roll back, restore the saved API stack parameters as a pair using `aws cloudformation deploy --stack-name doodleverse-api --template-file infra/aws/service.yml --no-fail-on-empty-changeset --parameter-overrides BaseStack=doodleverse-base ImageUri="$OLD_IMAGE" ModelUri="$OLD_MODEL" CorsOrigins="$OLD_CORS" Cpu="$OLD_CPU" Memory="$OLD_MEMORY"`. Check `/health` reports the previous model before reverting Vercel. The updated frontend can stay online against the restored six-category API while that check runs.
 
 ## Take it down
 
