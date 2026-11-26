@@ -10,8 +10,10 @@ service. Uses the AWS CLI and Docker on PATH, with the CLI's current profile and
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -108,6 +110,23 @@ def upload_model(bucket: str, model_dir: Path) -> str:
     return f"s3://{bucket}/{prefix}"
 
 
+def local_model_version(model_dir: Path) -> str:
+    """Check release identity before attempting any AWS operations."""
+    sidecar = json.loads((model_dir / "sidecar.json").read_text(encoding="utf-8"))
+    name, variant, expected_digest = (sidecar[key] for key in ("model_file", "variant", "sha256"))
+    if Path(name).name != name or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", variant):
+        raise ValueError("The model file name or variant cannot be used in a release prefix.")
+    model = model_dir / name
+    with model.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    if digest != expected_digest or model.stat().st_size != sidecar["file_bytes"]:
+        raise ValueError(f"{model} differs from its sidecar's size or SHA-256.")
+    version = f"{variant}-{digest[:12]}"
+    if sidecar.get("model_version", version) != version:
+        raise ValueError("The sidecar's model version does not match the variant and digest.")
+    return version
+
+
 def push_image(repository_uri: str, allow_dirty: bool) -> str:
     """Build the inference image, tag it with the commit, and push it unless ECR already has that tag."""
 
@@ -138,21 +157,27 @@ def push_image(repository_uri: str, allow_dirty: bool) -> str:
     return image
 
 
-def wait_until_healthy(endpoint: str, timeout_s: float = 900) -> str:
+def wait_until_healthy(endpoint: str, timeout_s: float = 900, *, expected_version: str) -> str:
     url = endpoint if endpoint.startswith("http") else f"https://{endpoint}"
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(f"{url}/health", timeout=10) as response:
-                if response.status == 200:
+                health = json.load(response)
+                if (
+                    response.status == 200
+                    and isinstance(health, dict)
+                    and health.get("model_version") == expected_version
+                ):
                     return url
-        except OSError:
+        except (OSError, ValueError):
             pass
         time.sleep(10)
-    raise RuntimeError(f"{url}/health did not answer within {timeout_s / 60:.0f} minutes.")
+    raise RuntimeError(f"{url}/health did not report {expected_version} within {timeout_s / 60:.0f} minutes.")
 
 
 def deploy(args: argparse.Namespace) -> None:
+    version = local_model_version(args.model_dir)
     ensure_service_linked_roles()
     base = deploy_stack(BASE_STACK, "base.yml")
     model_uri = upload_model(base["ModelBucketName"], args.model_dir)
@@ -168,7 +193,7 @@ def deploy(args: argparse.Namespace) -> None:
         Memory=args.memory,
     )
     print("waiting for /health", flush=True)
-    url = wait_until_healthy(service["Endpoint"])
+    url = wait_until_healthy(service["Endpoint"], expected_version=version)
     print(f"\napi    {url}\nimage  {image}\nmodel  {model_uri}\ncors   {', '.join(args.cors_origin)}")
 
 
@@ -187,10 +212,16 @@ def main() -> None:
     parser.add_argument("--cpu", default="512", help="Fargate CPU units: 512 is half a vCPU")
     parser.add_argument("--memory", default="1024", help="Fargate memory in MiB")
     parser.add_argument("--allow-dirty", action="store_true", help="build from uncommitted changes")
-    parser.add_argument("--destroy", action="store_true", help="delete both stacks")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--destroy", action="store_true", help="delete both stacks")
+    mode.add_argument("--plan", action="store_true", help="verify the local model and print its S3 prefix offline")
     args = parser.parse_args()
     if args.destroy:
         destroy()
+        return
+    if args.plan:
+        version = local_model_version(args.model_dir)
+        print(f"model  {version}\nprefix models/{version}/")
         return
     if not args.cors_origin:
         parser.error("--cors-origin is required: the API only answers browsers on that origin.")
