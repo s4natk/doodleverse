@@ -1,0 +1,11 @@
+{
+  "manifest": "v2.json",
+  "manifest_sha256": "5b30773611e88255d0a8b488928529edd8a21c21ce410a8ce01b123d84a73d35",
+  "model_sha256": "7d70dfea2c45f28b74c933957fa462e2c2e3ba3087ab89047c935a663b6d26be",
+  "variant": "gap",
+  "count": 10200,
+  "accuracy": 0.888235294117647,
+  "macro_f1": 0.8887593327403626,
+  "gate_coverage": 0.5911764705882353,
+  "gate_accepted_accuracy": 0.9928689883913765
+}
